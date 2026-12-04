@@ -1,0 +1,7 @@
+"""Run evals against the real API. Not implemented yet."""
+
+import sys
+
+if __name__ == "__main__":
+    print("evals: not implemented yet", file=sys.stderr)
+    sys.exit(2)
