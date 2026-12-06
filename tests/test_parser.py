@@ -27,6 +27,7 @@ SAMPLE_LOG = """\
     a continuation line without a header
 --------- beginning of crash
 12-04 10:15:03.000  1234  1260 W ActivityManager:   Force finishing activity com.example.app
+12-04 10:15:03.100  2335  2339 W earchbox:search: Suspending all threads took: 5.250ms
 """
 #  1  buffer marker before any record (orphan)
 #  2  ordinary line
@@ -37,6 +38,7 @@ SAMPLE_LOG = """\
 # 10  continuation -> belongs to the record on line 9
 # 11  buffer marker in the middle -> also a continuation of line 9
 # 12  message with leading spaces (keep them)
+# 13  tag containing a colon.
 
 
 @pytest.fixture
@@ -68,6 +70,7 @@ def test_ordinary_line(by_line):
         (5, "EmptyMsg", ""),
         (6, "AndroidRuntime", "FATAL EXCEPTION: main"),
         (12, "ActivityManager", "  Force finishing activity com.example.app"),
+        (13, "earchbox:search", "Suspending all threads took: 5.250ms"),
     ],
 )
 def test_tag_and_message_split(by_line, line_no, tag, message):
