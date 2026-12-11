@@ -1,0 +1,211 @@
+"""Skeleton of unit tests for filters.py and rules.py.
+
+All tests are skipped until you implement the function they cover. Remove the `todo` marker from
+a test when you start on it. The sample log is hand-written with made-up values
+(see tests/fixtures/README.md). Unit tests never call the API.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from logcat_digest import filters, rules
+from logcat_digest.parser import parse_lines
+
+todo = pytest.mark.skip(reason="not implemented yet")
+
+# Line numbers (1-based) are noted below; tests refer to them.
+SAMPLE_LOG = """\
+12-04 10:00:00.000   100   100 I init: boot completed
+12-04 10:00:01.000   200   210 D Noise: heartbeat
+12-04 10:00:02.000   200   210 D Noise: heartbeat
+12-04 10:00:03.000   200   210 D Noise: heartbeat
+12-04 10:00:04.000   300   300 W WifiService: disconnected from example-network
+12-04 10:00:05.000   400   400 E AndroidRuntime: FATAL EXCEPTION: main
+12-04 10:00:05.000   400   400 E AndroidRuntime: Process: com.example.app, PID: 400
+12-04 10:00:05.000   400   400 E AndroidRuntime: java.lang.IllegalStateException: example
+12-04 10:00:05.000   400   400 E AndroidRuntime: \tat com.example.app.Main.run(Main.java:10)
+12-04 10:00:06.000   200   210 I Noise: unrelated info line
+12-04 10:00:07.000   680  2659 E ActivityManager: ANR in com.example.slow
+12-04 10:00:07.000   680  2659 E ActivityManager: PID: 500
+12-04 10:00:07.000   680  2659 E ActivityManager: Reason: executing service com.example/.Svc
+12-04 10:00:07.001   200   210 D Noise: heartbeat
+12-04 10:00:07.002   680  2659 E ActivityManager: Load: 1.0 / 1.0 / 1.0
+12-04 10:00:08.000   200   210 D Noise: heartbeat
+"""
+#  1      info line, below the default level W
+#  2-4    the same debug line three times (repeat collapsing)
+#  5      warning from another tag (passes level W, not E)
+#  6-9    crash block (always kept)
+# 10      unrelated info line
+# 11-13   ANR block, same pid/tid/tag
+# 14      other pid in the middle of the ANR block (does `follow` skip it?)
+# 15      last line of the ANR block
+# 16      noise after the blocks
+
+
+@pytest.fixture
+def records():
+    # A fixed year: threadtime has none, and a test must not depend on today's date.
+    return parse_lines(SAMPLE_LOG.splitlines(keepends=True), year=2024)
+
+
+def run_filter(records, rule_set=None, **option_kwargs):
+    """Helper: run filter_records with the built-in rules unless others are given."""
+    options = filters.FilterOptions(**option_kwargs)
+    return filters.filter_records(
+        records, rules.BUILTIN_RULES if rule_set is None else rule_set, options
+    )
+
+
+# --- rules.py ---------------------------------------------------------------------------
+
+
+@todo
+def test_rule_without_tag_and_message_is_rejected():
+    # TODO: Rule(name="x", match=rules.Match()) raises ValueError naming "x".
+    ...
+
+
+@todo
+def test_repeat_rule_requires_min_count_and_within():
+    # TODO: kind="repeat" without min_count/within raises ValueError.
+    ...
+
+
+@todo
+def test_builtin_rule_names_are_unique():
+    # TODO: names in rules.BUILTIN_RULES are unique, crash and anr are always_keep.
+    ...
+
+
+# --- helpers ----------------------------------------------------------------------------
+
+
+@todo
+@pytest.mark.parametrize(
+    ("level", "minimum", "expected"),
+    [("E", "W", True), ("W", "W", True), ("I", "W", False)],
+)
+def test_level_at_least(level, minimum, expected):
+    # TODO: assert filters.level_at_least(level, minimum) is expected
+    ...
+
+
+@todo
+def test_rule_matches_message_substring(records):
+    # TODO: the crash rule matches the record on line 6 and no other record.
+    ...
+
+
+@todo
+def test_rule_matches_requires_all_given_fields(records):
+    # TODO: a rule with tag="ActivityManager" and message="ANR in" matches line 11 only.
+    ...
+
+
+# --- blocks -----------------------------------------------------------------------------
+
+
+@todo
+def test_crash_block_covers_the_whole_stack_trace(records):
+    # TODO: find_blocks gives one block for lines 6-9 (indices 5..9, end exclusive).
+    ...
+
+
+@todo
+def test_follow_attaches_same_thread_lines_across_other_pids(records):
+    # TODO: the ANR block spans lines 11-15, including the other-pid line 14 (or not: decide
+    #   in find_blocks, then make this test say it). The line after the block is not included.
+    ...
+
+
+@todo
+def test_overlapping_blocks_are_merged():
+    # TODO: two Block objects that overlap or touch become one; always_keep is kept.
+    ...
+
+
+# --- filter_records ---------------------------------------------------------------------
+
+
+@todo
+def test_default_level_drops_info_and_debug_noise(records):
+    # TODO: with min_level="W" the lines 1-4 and 10 are gone, line 5 is kept.
+    ...
+
+
+@todo
+def test_crash_survives_a_narrow_tag_and_high_level_filter(records):
+    # TODO: run_filter(records, min_level="F", tags=("Nothing",)): lines 6-9 are still there.
+    ...
+
+
+@todo
+def test_anr_block_is_kept_whole_even_with_level_error(records):
+    # TODO: DESIGN.md acceptance criterion 6, on the sample log (line 14 per your decision).
+    ...
+
+
+@todo
+def test_original_line_numbers_are_preserved(records):
+    # TODO: every KeptRecord.record.line_no equals the line number in SAMPLE_LOG.
+    ...
+
+
+@todo
+def test_repeated_lines_are_collapsed_with_a_counter(records):
+    # TODO: min_level="D": lines 2-4 become one record with repeat_count == 3, line_no == 2.
+    ...
+
+
+@todo
+def test_repeats_inside_a_protected_block_are_not_collapsed():
+    # TODO: build records with a repeated line inside a crash block; all copies are kept.
+    ...
+
+
+@todo
+def test_since_and_until_select_a_time_window(records):
+    # TODO: since=10:00:04, until=10:00:06 (decide if until is inclusive): only lines 5-10.
+    ...
+
+
+@todo
+def test_stats_report_every_rule_including_zero_hits(records):
+    # TODO: acceptance criterion 8: result.stats.rule_hits has all builtin rule names; a rule
+    #   that did not fire (e.g. a user rule for "Bluetooth") has the value 0.
+    ...
+
+
+@todo
+def test_stats_count_lines_before_and_after(records):
+    # TODO: lines_before == number of input lines you decided to count; lines_after matches
+    #   len(result.records) when nothing was collapsed.
+    ...
+
+
+@todo
+def test_window_mode_still_keeps_critical_blocks(records):
+    # TODO: window_mode=True with a window that contains the crash: lines 6-9 are in the result,
+    #   plus the other lines of the window that pass the level filter.
+    ...
+
+
+@todo
+def test_empty_input_gives_empty_result():
+    # TODO: filter_records([], BUILTIN_RULES, FilterOptions()) has no records and zero stats.
+    ...
+
+
+# --- on the real eval case --------------------------------------------------------------
+
+EVAL_CASE = Path(__file__).parent.parent / "evals" / "cases" / "simulator_medium_phone_api_37.txt"
+
+
+@todo
+def test_eval_case_anr_is_kept_whole_at_level_error():
+    # TODO: acceptance criterion 6 on the emulator capture: parse EVAL_CASE (UTF-8), filter with
+    #   min_level="E" and a narrow tag; the whole `ANR in com.android.vending` block (33 lines)
+    #   is in the result, line numbers unchanged.
+    ...
