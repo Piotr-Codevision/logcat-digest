@@ -17,7 +17,7 @@ from logcat_digest.parser import LogRecord
 from logcat_digest.rules import Rule
 
 # Log levels from least to most severe, as in logcat.
-LEVELS = "VDIWEF"
+LEVELS = ("V", "D", "I", "W", "E", "F")
 
 
 @dataclass(frozen=True)
@@ -75,9 +75,13 @@ class FilterResult:
 
 def level_at_least(level: str, minimum: str) -> bool:
     """True if `level` is at least as severe as `minimum` (order: V D I W E F)."""
-    # TODO: implement with LEVELS. Decide what an unknown level does (ValueError, or treated as
-    #   the lowest). Parser only produces VDIWEF today; level "A" may be added later.
-    raise NotImplementedError("TODO: level_at_least")
+    if level not in LEVELS:
+        raise ValueError(f"Unrecognized level: {level}. Allowed values: {LEVELS}")
+
+    if minimum not in LEVELS:
+        raise ValueError(f"Unrecognized minimum: {minimum}. Allowed values: {LEVELS}")
+
+    return LEVELS.index(level) >= LEVELS.index(minimum)
 
 
 def rule_matches(rule: Rule, record: LogRecord) -> bool:

@@ -82,14 +82,20 @@ def test_builtin_rule_names_are_unique():
 # --- helpers ----------------------------------------------------------------------------
 
 
-@todo
 @pytest.mark.parametrize(
     ("level", "minimum", "expected"),
-    [("E", "W", True), ("W", "W", True), ("I", "W", False)],
+    [("E", "W", True), ("W", "W", True), ("I", "W", False), ("V", "F", False), ("F", "V", True)],
 )
 def test_level_at_least(level, minimum, expected):
-    # TODO: assert filters.level_at_least(level, minimum) is expected
-    ...
+    assert expected == filters.level_at_least(level, minimum)
+
+
+@pytest.mark.parametrize(
+    ("level", "minimum"), [("", "W"), ("X", "W"), ("W", "X"), ("VD", "W"), ("e", "W")]
+)
+def test_level_at_least_rejects_unknown_levels(level, minimum):
+    with pytest.raises(ValueError):
+        filters.level_at_least(level, minimum)
 
 
 @todo
