@@ -5,6 +5,7 @@ a test when you start on it. The sample log is hand-written with made-up values
 (see tests/fixtures/README.md). Unit tests never call the API.
 """
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -61,16 +62,31 @@ def run_filter(records, rule_set=None, **option_kwargs):
 # --- rules.py ---------------------------------------------------------------------------
 
 
-@todo
 def test_rule_without_tag_and_message_is_rejected():
-    # TODO: Rule(name="x", match=rules.Match()) raises ValueError naming "x".
-    ...
+    # Arrange + Act + Assert in one: building the rule must fail, and the error must
+    # name the rule ("my-rule"), so a user with 20 rules knows which one is broken.
+    with pytest.raises(ValueError, match="my-rule"):
+        rules.Rule(name="my-rule", match=rules.Match())
 
 
-@todo
-def test_repeat_rule_requires_min_count_and_within():
-    # TODO: kind="repeat" without min_count/within raises ValueError.
-    ...
+@pytest.mark.parametrize(
+    ("min_count", "within"),
+    [
+        (None, timedelta(minutes=10)),
+        (3, None),
+        (1, timedelta(minutes=10)),
+        (3, timedelta(0)),
+    ],
+)
+def test_repeat_rule_requires_min_count_and_within(min_count, within):
+    with pytest.raises(ValueError, match="my-rule"):
+        rules.Rule(
+            name="my-rule",
+            match=rules.Match(message="x"),
+            kind="repeat",
+            min_count=min_count,
+            within=within,
+        )
 
 
 @todo

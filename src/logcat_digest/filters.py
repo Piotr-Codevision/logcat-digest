@@ -14,10 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from logcat_digest.parser import LogRecord
-from logcat_digest.rules import Rule
-
-# Log levels from least to most severe, as in logcat.
-LEVELS = ("V", "D", "I", "W", "E", "F")
+from logcat_digest.rules import LEVELS, Rule
 
 
 @dataclass(frozen=True)

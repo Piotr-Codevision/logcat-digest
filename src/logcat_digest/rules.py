@@ -7,11 +7,15 @@ This module must stay pure (no I/O, no printing, no import of llm/anthropic): it
 reused by another project.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal
 
 RuleKind = Literal["match", "repeat"]
+
+# Log levels from least to most severe, as in logcat.
+LEVELS = ("V", "D", "I", "W", "E", "F")
 
 
 @dataclass(frozen=True)
@@ -53,16 +57,49 @@ class Rule:
     within: timedelta | None = None
 
     def __post_init__(self) -> None:
-        # TODO: validate and raise ValueError with a message that names the rule:
-        #   - name is not empty
-        #   - match has a tag or a message
-        #   - kind == "repeat" requires min_count >= 2 and within > 0
-        #   - kind == "match" must not set min_count / within
-        #   - before/after are not negative
+        if len(self.name) == 0:
+            raise ValueError("Rule name cannot be empty")
+
+        if not self.match.tag and not self.match.message:
+            raise ValueError(f"Rule: {self.name}: Either tag or message must be specified")
+
+        if self.kind == "repeat":
+            if self.min_count is None or self.min_count < 2:
+                raise ValueError(f"Rule: {self.name}: kind {self.kind} requires min_count >= 2")
+            if self.within is None or self.within <= timedelta(0):
+                raise ValueError(f"Rule: {self.name}: kind {self.kind} requires within > 0")
+        elif self.kind == "match":
+            if self.min_count is not None or self.within is not None:
+                raise ValueError(
+                    f"Rule: {self.name}: kind {self.kind} must not set min_count / within"
+                )
+        else:
+            raise ValueError(f"Rule: {self.name}: unknown kind: {self.kind}")
+
+        if self.context.before < 0 or self.context.after < 0:
+            raise ValueError(f"Rule: {self.name}: context before / after must not be negative")
+
         # TODO: with regex=True, compile the patterns here once so that a bad pattern fails at
         #   load time, not in the middle of a run. (A frozen dataclass cannot assign fields;
         #   decide where the compiled patterns live, e.g. a cache in filters.py.)
-        pass
+        if self.match.regex:
+            if self.match.tag is not None:
+                try:
+                    re.compile(self.match.tag)
+                except re.error as e:
+                    raise ValueError(
+                        f"Rule: {self.name}: invalid regex {self.match.tag!r}: {e}"
+                    ) from e
+            if self.match.message is not None:
+                try:
+                    re.compile(self.match.message)
+                except re.error as e:
+                    raise ValueError(
+                        f"Rule: {self.name}: invalid regex {self.match.message!r}: {e}"
+                    ) from e
+
+        if self.match.min_level is not None and self.match.min_level not in LEVELS:
+            raise ValueError(f"Rule: {self.name}: unknown min_level: {self.match.min_level}")
 
 
 # Built-in rules. The critical ones are on by default and `always_keep` (see DESIGN.md).
