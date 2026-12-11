@@ -3,24 +3,83 @@
 Short description of planned functionality, intended as input for backlog planning.
 Implementation is done by the owner; Claude is used for brainstorming, review and design alignment.
 
+_Last updated: 2026-12-11._
+
 ## Purpose
 
 A CLI that turns a long Android logcat into a short, trustworthy digest: what happened, what is
 most serious, and where to look in the original log. Filtering and redaction happen locally;
 only the reduced, redacted text is sent to the Claude API, on the cheapest model by default.
 
+## Design assumptions
+
+**Workflow, not agent.** The code is in control: a fixed pipeline (parse → filter → redact → one
+API call → report) in which Claude is a single step. The model never chooses tools or decides what
+happens next. This is deliberate: it keeps cost predictable and the behaviour testable.
+
+**Local first.** Everything that can be done without a model is done locally: level, tag and time
+filters; collapsing repeated lines with a counter; keeping crash blocks (`FATAL EXCEPTION`,
+`ANR in`, stack traces, tombstones) whole; keeping the original line numbers.
+
+**Rules are data, block extraction is code.** What counts as "interesting" differs between users
+and devices, so it is expressed as rules (what to match, how much context to keep) and can be
+extended. How a multi-line block is cut out of the log stays in code. See "Rule-based filtering".
+
+**Honest output.** Issues are ordered by severity and carry line numbers from the original log.
+Anything that is a guess is labelled as a hypothesis, separate from what the log shows.
+
+**Privacy.** Only filtered and redacted text leaves the machine. Redaction is best effort and is
+documented as such. Test data, fixtures and eval cases come from an emulator or are hand-written
+with made-up values; logs from real devices are used only where the owner's organisation allows it
+and never committed.
+
+**Cost control.** Cheapest model by default; `--dry-run` shows what would be sent and the token
+estimate without calling the API; `--max-tokens-in` is a hard limit. Prompt caching is added only
+if the system prompt exceeds the minimum cacheable length of the chosen model (check the current
+documentation first; a too-short prompt is not cached and the flag would do nothing).
+
+**Reusable local modules.** `parser`, `filters` and `redact` are meant to be reused by a separate
+project, a read-only `adb` MCP server, so that its logcat tool returns the same reduced, redacted
+output without calling the Claude API (the model summarising that output is the one in Claude
+Code, so there is no second API cost). See "Constraints from reuse" below.
+
+## Scope
+
+In scope for the first version:
+
+- `threadtime` format only, from a file or stdin (`adb logcat -d | logcat-digest`).
+- Terminal Markdown output and `--json`.
+- `--dry-run`, `--show-redacted`, `--max-tokens-in`, `--level`, `--tag`, `--since`, `--until`,
+  `--model`.
+- Rule-based filtering with built-in rules (crash, ANR, tombstone, boot loop) defined in code, and
+  a window mode for "summarize this time span" when nothing in particular is suspected.
+- Unit tests without the API; evals against the real API run deliberately via `make eval`.
+
+Planned right after the first version (see milestones), not part of it:
+
+- Loading extra rules and filter settings from a configuration file (`--config`).
+
+Out of scope for now:
+
+- Other logcat formats (`brief`, `long`, `-v year`, `-v uid`, binary buffers).
+- Splitting very long logs into chunks (map-reduce); candidate for later.
+- Streaming (`adb logcat` without `-d`), a daemon or a UI.
+- Any write access to a device.
+
 ## Pipeline
 
 ```
 input (file | stdin)
   -> parser   : text -> LogRecord[] (with original line numbers)
-  -> filters  : LogRecord[] -> reduced LogRecord[] (+ collapsed-repeat counts, critical blocks kept)
+  -> filters  : LogRecord[] + rules + options -> reduced LogRecord[] (+ collapsed-repeat counts,
+                critical blocks kept, per-rule hit counts)
   -> redact   : text -> redacted text + list of what was masked
   -> llm      : token estimate -> budget check -> API call -> Digest + usage
   -> report   : Digest -> Markdown (or JSON via --json)
 ```
 
-`--dry-run` stops after the token estimate and never calls the API.
+`--dry-run` runs everything up to and including redaction and the token estimate, shows exactly
+what would be sent, and never calls the API.
 
 ## Modules in `src/logcat_digest/`
 
@@ -28,7 +87,9 @@ input (file | stdin)
 |---|---|---|
 | `cli.py` | Argument parsing and orchestration of the pipeline; exit codes; user-facing messages and the budget prompt. No business logic. | argv → exit code |
 | `parser.py` | Parse the `threadtime` format into records. Keep unparsable lines (e.g. `--------- beginning of main`, stack-trace continuations) attached to the previous record, never silently drop them. | text lines → `LogRecord(line_no, timestamp, pid, tid, level, tag, message)` |
-| `filters.py` | Level / tag / time-window filters; collapsing repeated lines into one with a counter; detection of critical blocks (`FATAL EXCEPTION`, `ANR in`, stack traces, tombstones), which are always kept whole regardless of filters. Reports line counts before/after. | records + options → reduced records + stats |
+| `rules.py` | The `Rule` data model and the built-in rules (crash, ANR, tombstone, boot loop). Pure data plus small helpers; no matching logic. | — |
+| `filters.py` | Applies rules and options: level / tag / time-window filters; collapsing repeated lines into one with a counter; extraction of matched blocks with their context; critical blocks (`FATAL EXCEPTION`, `ANR in`, stack traces, tombstones) are always kept whole regardless of filters. Reports line counts before/after and hits per rule. | records + rules + options → reduced records + stats |
+| `config.py` | _Planned after the first version._ Loads and validates a configuration file into rules and filter options; clear errors naming the offending rule. | file → rules + options |
 | `redact.py` | Best-effort masking of e-mails, IPv4/IPv6, MAC addresses, serial numbers, tokens/keys. Deterministic placeholders (e.g. `<IP_1>`) so the model can still tell values apart. Returns what was masked for `--show-redacted`. | text → redacted text + redaction list |
 | `llm.py` | Everything that talks to the API: model selection (`--model`, `LOGCAT_DIGEST_MODEL`, default cheapest), input token estimate, the request with the system prompt, structured output, reading actual usage. API key only from `ANTHROPIC_API_KEY`. | redacted text → `Digest` + usage |
 | `schema.py` | The result contract shared by `llm.py`, `report.py` and evals: `Digest(summary, issues[], hypotheses[])`; each issue has severity, kind (crash / ANR / error / warning), component or tag, count, line numbers, short description. | — |
@@ -36,11 +97,99 @@ input (file | stdin)
 
 ## CLI behaviour
 
-- Options: `--level` (default `W`), `--tag` (repeatable), `--since`, `--max-tokens-in` (default 20 000),
-  `--model`, `--json`, `--dry-run`, `--show-redacted`, `--version`.
+- Options: `--level` (default `W`), `--tag` (repeatable), `--since`, `--until`,
+  `--max-tokens-in` (default 20 000), `--model`, `--json`, `--dry-run`, `--show-redacted`,
+  `--version`. Planned with the configuration file: `--config PATH`.
+- Time arguments use the log's own format (`MM-DD HH:MM:SS`); there is no year in `threadtime`.
+- Mode: by default the built-in rules select what is sent. With a time window and no rule hits
+  wanted (or `--window`, name to be decided) the whole window is sent after level filtering and
+  repeat collapsing. Both modes go through redaction and the token budget.
 - Before any API call: lines before/after filtering and the token estimate are shown.
 - Estimate above `--max-tokens-in`: stop and ask (interactive) or fail (non-interactive), never send silently.
 - Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget exceeded.
+
+## Rule-based filtering
+
+### Principle
+
+Configuration says **what to look for**; code decides **how a block is cut out**. Matching a
+phrase is not enough for the cases that matter: a crash, an ANR or a tombstone spans many lines
+(the ANR in the first eval case runs for about 30 lines), and a boot loop is a count of events
+over time, not a phrase.
+
+### Rule model (version 1, in code)
+
+A `Rule` is a small immutable dataclass:
+
+| Field | Meaning |
+|---|---|
+| `name` | Short identifier used in stats and in the digest (`crash`, `anr`, ...). Unique. |
+| `kind` | `match` (default) or `repeat`. |
+| `match` | What selects the trigger line: optional `tag` (exact or regex), optional `message` (substring or regex), optional minimum `level`. At least one of tag/message is required. |
+| `context` | Lines to keep `before` and `after` the trigger, and whether to follow the same `pid`/`tid`/`tag` after it (`follow`), so stack-trace frames and continuations stay attached. |
+| `min_count`, `within` | Only for `repeat`: the rule fires when the trigger occurs at least `min_count` times within the `within` time span (e.g. 3 times in 10 minutes). |
+| `always_keep` | The matched block is kept whole regardless of level, tag and time filters. True for the built-in crash, ANR and tombstone rules. |
+
+Built-in rules, shipped in `rules.py`:
+
+- `crash`: `FATAL EXCEPTION`, with its process line, exception and all frames.
+- `anr`: `ANR in`, with the report that follows it.
+- `tombstone`: native crash markers (`*** *** ***`, `Fatal signal`, tombstone writes).
+- `boot-loop`: `repeat` rule on the system server start line; thresholds are a starting point to
+  be tuned on real emulator logs.
+
+### Behaviour
+
+1. Rules produce **blocks**: a trigger line plus its context. Overlapping blocks are merged.
+2. Level, tag and time filters (`--level`, `--tag`, `--since`, `--until`) apply to everything
+   **except** blocks from `always_keep` rules.
+3. Repeat collapsing runs after block selection and never collapses inside an `always_keep` block.
+4. Every kept line keeps its original line number. The stats report, per rule, how many times it
+   fired and how many lines it contributed.
+5. The built-in critical rules are on by default. Turning one off is explicit and visible in the
+   output header, so a digest cannot silently miss crashes.
+6. Rule order does not matter: matching is a union, not a first-match-wins chain.
+
+### Window mode
+
+For "summarize 10:00–10:30" without a suspected phrase: apply `--since`/`--until` and `--level`,
+collapse repeats, then send everything that is left. Built-in rules still mark their blocks
+(`always_keep`), so a crash in the window is never lost. This mode has no upper bound on size, so
+the token budget is the safeguard: above `--max-tokens-in` the run stops and says how many tokens
+the window needs and which options (narrower window, higher level, a tag) would reduce it. It
+does not truncate silently, and chunking is out of scope.
+
+### Configuration file (after the first version)
+
+Same data as the `Rule` model, plus filter defaults. Sketch (the format is not final, see open
+questions, and the tags and messages are illustrative, not verified against real logs):
+
+```json
+{
+  "version": 1,
+  "rules": [
+    {"name": "wifi-drops", "match": {"tag": "WifiService", "message": "disconnected"},
+     "context": {"before": 5, "after": 20}},
+    {"name": "boot-loop", "kind": "repeat",
+     "match": {"tag": "system_server", "message": "Entered the Android system server"},
+     "min_count": 3, "within": "10m"}
+  ],
+  "filter": {"level": "W", "tags": ["ActivityManager"]}
+}
+```
+
+- **Merge, don't replace:** user rules are added to the built-ins; a rule with the same `name`
+  overrides the built-in one. Removing a built-in is an explicit `"disable": ["anr"]`.
+- **Precedence:** command-line flags override the file, the file overrides the built-in defaults.
+- **Version field from day one.** An unknown `version` is an error, not a guess.
+- **Validation at load:** unknown keys, a missing `match`, invalid regex or a bad `within` stop the
+  run with an error that names the rule. A typo must never mean "matches nothing".
+- **Regex safety:** patterns are compiled once at load; plain substrings are the default and regex
+  is opt-in. Rules come from the user's own file, so this is about mistakes, not attackers, but a
+  pattern that backtracks catastrophically still hangs the tool. Keep patterns simple and test
+  them against the eval case.
+- **Privacy is unchanged:** rules only select lines. Redaction runs on everything that is sent,
+  and `--dry-run` shows the result of both.
 
 ## Non-functional requirements
 
@@ -49,16 +198,67 @@ input (file | stdin)
 - Fixtures: emulator or hand-written logs with made-up values only (`tests/fixtures/README.md`).
 - Nothing leaves the machine before filtering and redaction.
 
-## Suggested milestones (for the backlog)
+### Constraints from reuse
 
-1. **Parser** with tests on emulator logs, including continuation lines.
-2. **Filters**: level/tag/time, repeat collapsing, critical-block preservation; line-reduction stats.
-3. **Dry run end to end**: CLI wiring, offline token estimate, no API.
-4. **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`.
-5. **LLM call** with structured output into `schema.Digest`, usage reporting, budget check.
-6. **Report** (Markdown and JSON).
-7. **Evals**: 5–10 cases with expected findings, graded by code (`make eval`).
-8. Later: chunking (map-reduce) for long logs, Claude Code skill wrapper.
+Because another project will import the local modules:
+
+- `parser`, `rules`, `filters` and `redact` are pure: text/records in, records/text out. No network, no
+  environment variables, no printing, no reading files or stdin (that belongs in `cli.py`).
+- They must not import `llm` (or `anthropic`) at module level, directly or indirectly.
+- Their public functions and record types are treated as an API: renames and signature changes are
+  deliberate, and tests cover the public surface.
+- How the other project consumes them (installing this package from git, or a published package)
+  is decided when it is needed, not now.
+
+## Test data
+
+- `tests/fixtures/`: 3–5 small logs (emulator or hand-written, made-up values only), used by unit
+  tests, including one dedicated to redaction with fake sensitive values.
+- `evals/cases/`: logs for `make eval`, each with the findings the digest is expected to contain.
+  The first case is a trimmed emulator capture around an ANR.
+- Both follow the rules in `tests/fixtures/README.md`; files are UTF-8 with LF line endings.
+
+## Milestones and plan
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | **Parser** with tests on emulator logs, including continuation lines. | Core done, 11 tests green. Open: orphan lines before the first record, `02-29` without a year, blank lines (documented + tested). |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; window mode; line-reduction and per-rule stats. | Next |
+| 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Planned |
+| 4 | **Dry run end to end**: CLI wiring, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Planned |
+| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Planned |
+| 6 | **Report** (Markdown and JSON). | Planned |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned |
+| 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
+| 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
+
+Order changed from the first draft: redaction now comes before the dry run, because a dry run that
+shows unredacted text would be misleading. The configuration file is deliberately after the API
+work: the rule model is built first so the loader is a small step later, and config parsing and
+validation do not stand between the local modules and the MCP server that needs them.
+
+### Schedule
+
+The local modules come first, because the `adb` MCP server depends on them; the API work is
+deliberately last and must not take time away from the MCP server.
+
+- **Until 2026-12-11:** finish the parser decisions and tests; filters on the rule model
+  (built-in rules in code, no config loader); redaction, with tests on 2–3 emulator logs in
+  `tests/fixtures/`. Only the local modules are needed by the MCP server. If everything does not
+  fit, redaction moves first: the MCP server can start with parser and filters.
+- **Week of 2026-12-14:** logcat-digest is only used as a library by the MCP server. Changes
+  here are limited to what that server needs (a stable public surface of the three modules).
+- **2026-12-18:** CLI wiring and `--dry-run`, the API call, `--json`, `--max-tokens-in`, first
+  `make eval` run with the result saved. If time runs out, the API part and evals move to the
+  following week; the local modules are not delayed for them.
+- **After that:** the configuration file (milestone 8).
+
+## Definition of done (first version)
+
+1. `adb logcat -d | logcat-digest` prints a digest, and `--json` prints the structured result.
+2. 3–5 logs in `tests/fixtures/`; the redaction fixture contains only made-up values.
+3. One `make eval` run against the real API, with the result saved in the repository.
+4. `make check` passes and CI is green without an API key.
 
 ## MVP acceptance criteria
 
@@ -67,6 +267,12 @@ input (file | stdin)
 3. `--dry-run` makes no API call and works without an API key.
 4. Actual token usage is printed after every API call.
 5. No fake e-mail, IP or key from the redaction fixture appears in the request payload (tested).
+6. On the first eval case, the built-in `anr` rule keeps the whole ANR block (header through the
+   end of the report) even with `--level E` and a narrow tag filter (tested).
+7. Window mode on a time span of the eval case returns the same critical blocks as rule mode, and
+   stops with a clear message, not truncation, when the window exceeds `--max-tokens-in`.
+8. A rule that fails to match is visible: the stats list every rule with its hit count, including
+   zero.
 
 ## Open design questions (for brainstorming)
 
@@ -76,3 +282,17 @@ input (file | stdin)
 - Structured output: forced tool call with a JSON schema vs JSON-in-prompt with validation.
 - Line numbers after collapsing and redaction: how to keep them stable and verifiable.
 - Serial-number and token patterns: how aggressive before false positives make logs unreadable.
+- Parser, still undecided: what happens to lines before the first record (separate list, or a
+  record without a level); how to treat a date that does not exist in the assumed year (`02-29`).
+- Is the system prompt long enough for prompt caching to apply on the cheapest model? Measure
+  before adding any caching code.
+- Eval grading: which findings must be present (crash/ANR first, correct line numbers) and how
+  much wording variation is tolerated.
+- Rule context: is "N lines before/after plus follow the same pid/tid/tag" enough to cut an ANR
+  or a tombstone cleanly, or does a block need an explicit end marker per rule?
+- Boot-loop rule: which log line reliably marks a system server start on AAOS and on a phone
+  emulator, and what thresholds avoid false positives? Check on real emulator logs first.
+- Configuration format: JSON (no comments, but easy for other tools to write) or TOML (comments,
+  in the standard library since Python 3.11)? Decide before milestone 8; the data model is the same.
+- Window mode trigger: separate flag, or implied by `--since`/`--until` without any rule hit?
+- Substring vs regex in `match`: is plain substring plus an explicit `regex: true` enough?
