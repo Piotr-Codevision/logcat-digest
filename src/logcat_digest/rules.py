@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal
 
+from logcat_digest.utils import is_blank
+
 RuleKind = Literal["match", "repeat"]
 
 # Log levels from least to most severe, as in logcat.
@@ -20,14 +22,25 @@ LEVELS = ("V", "D", "I", "W", "E", "F")
 
 @dataclass(frozen=True)
 class Match:
-    """What selects the trigger line of a rule. At least one of tag/message must be set."""
+    """What selects the trigger line of a rule.
+
+    At least one of tag/message must be set; a set one must not be blank. All fields that are
+    set must match (AND). Validated by Rule, so errors can name the rule.
+    """
 
     tag: str | None = None
     message: str | None = None
-    # TODO: decide how `regex` applies: one flag for both fields (as here), or one per field?
-    #       Plain substring is the default; regex is opt-in (see DESIGN.md, open questions).
+    # One flag for both fields: True = `tag` and `message` are both regular expressions.
+    # False (default) = `tag` is an exact match, `message` a substring.
+    # With regex=True the tag uses `re.fullmatch` (whole tag, so "Activity" does not match
+    # "ActivityManager"; write "Activity.*" for that) and the message uses `re.search`
+    # (anywhere in the message, like the substring mode).
     regex: bool = False
-    # TODO: minimum level of the trigger line (e.g. "E"), None = any level.
+    # Severity gate for the trigger line only: the rule fires on a line only if its level is at
+    # least this (via filters.level_at_least). None = any level. Example: message "ANR in"
+    # with min_level "E" fires on "E ActivityManager: ANR in com.example" but not on an app's
+    # "D MyTest: simulating ANR in background". It does not filter the block's context lines
+    # and is unrelated to FilterOptions.min_level (the global --level filter).
     min_level: str | None = None
 
 
@@ -37,14 +50,22 @@ class Context:
 
     before: int = 0
     after: int = 0
-    # TODO: decide the unit of before/after: records, or raw lines including continuations?
-    # Also keep following lines with the same pid/tid/tag after the trigger (stack frames,
-    # ANR report lines), even beyond `after`? Check on the ANR in evals/cases/.
+    # TODO: decide the unit of before/after: records (simplest, since continuation lines travel
+    #   with their record) or raw lines including continuations? Write the choice down here.
+    # Also keep the following records with the same pid/tid/tag as the trigger (stack frames,
+    # ANR report lines), even beyond `after`. In the eval case every ANR report line is its own
+    # record with the trigger's pid/tid/tag (680/2659 ActivityManager), so `follow` alone cuts it.
+    # TODO: decide whether `after` is a cap on `follow` or an addition to it, and whether
+    #   `follow` may skip interleaved lines from other pids (see the test at
+    #   test_follow_attaches_same_thread_lines_across_other_pids).
     follow: bool = False
 
 
 @dataclass(frozen=True)
 class Rule:
+    """One filtering rule. Validated when built: a mistake raises ValueError naming the rule,
+    because a typo must never mean "matches nothing" (see DESIGN.md)."""
+
     name: str
     match: Match
     kind: RuleKind = "match"
@@ -57,8 +78,14 @@ class Rule:
     within: timedelta | None = None
 
     def __post_init__(self) -> None:
-        if len(self.name) == 0:
+        if is_blank(self.name):
             raise ValueError("Rule name cannot be empty")
+
+        if is_blank(self.match.tag):
+            raise ValueError(f"Rule: {self.name}: Empty tag is not allowed")
+
+        if is_blank(self.match.message):
+            raise ValueError(f"Rule: {self.name}: Empty message is not allowed")
 
         if not self.match.tag and not self.match.message:
             raise ValueError(f"Rule: {self.name}: Either tag or message must be specified")
@@ -79,9 +106,9 @@ class Rule:
         if self.context.before < 0 or self.context.after < 0:
             raise ValueError(f"Rule: {self.name}: context before / after must not be negative")
 
-        # TODO: with regex=True, compile the patterns here once so that a bad pattern fails at
-        #   load time, not in the middle of a run. (A frozen dataclass cannot assign fields;
-        #   decide where the compiled patterns live, e.g. a cache in filters.py.)
+        # Compiled here only to fail early on a bad pattern.
+        # TODO: decide where compiled patterns live for matching (a frozen dataclass cannot
+        #   assign fields): an lru_cache-wrapped compile helper in filters.py is the simplest.
         if self.match.regex:
             if self.match.tag is not None:
                 try:
@@ -106,16 +133,22 @@ class Rule:
 BUILTIN_RULES: tuple[Rule, ...] = (
     Rule(
         name="crash",
-        match=Match(message="FATAL EXCEPTION"),
-        # TODO: tune `after` on a real crash; a long trace may need more than 40 lines.
+        match=Match(tag="AndroidRuntime", message="FATAL EXCEPTION", min_level="E"),
+        # TODO: confirm on an emulator app crash that the trigger is "E AndroidRuntime" (the tag
+        #   is now required, so a different tag would silently miss crashes). Then check if
+        #   `follow` cuts the whole trace, so `after` can be a safety cap instead of a guess (40).
         context=Context(after=40, follow=True),
         always_keep=True,
     ),
     Rule(
         name="anr",
-        match=Match(message="ANR in"),
-        # TODO: the ANR in evals/cases/ is ~33 lines, all from one pid/tid/tag. Check that
-        #   `follow` alone cuts it cleanly, then pick `after` (60 is a guess).
+        match=Match(tag="ActivityManager", message="ANR in", min_level="E"),
+        # In evals/cases/ the trigger is "E ActivityManager: ANR in ..." followed by 32 lines with
+        # the same pid/tid/tag and level E. The line before it, "I ActivityManager: Done
+        # dumping", has the same pid/tid, so `before` must stay 0.
+        # tag and min_level stop an app line mentioning "ANR in" from opening a 60-line
+        # always_keep block.
+        # TODO: once Context decides that `after` caps `follow`, 60 leaves headroom over 33.
         context=Context(after=60, follow=True),
         always_keep=True,
     ),

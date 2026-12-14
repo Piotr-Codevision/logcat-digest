@@ -1,10 +1,11 @@
-"""Skeleton of unit tests for filters.py and rules.py.
+"""Unit tests for rules.py and filters.py.
 
-All tests are skipped until you implement the function they cover. Remove the `todo` marker from
-a test when you start on it. The sample log is hand-written with made-up values
+Tests marked `todo` cover functions that are not implemented yet and are skipped; remove the
+marker when you start on one. The sample log is hand-written with made-up values
 (see tests/fixtures/README.md). Unit tests never call the API.
 """
 
+from collections import Counter
 from datetime import timedelta
 from pathlib import Path
 
@@ -61,12 +62,33 @@ def run_filter(records, rule_set=None, **option_kwargs):
 
 # --- rules.py ---------------------------------------------------------------------------
 
+# Rule validation, in the order of the checks in Rule.__post_init__, each check's rejected
+# cases first, then its accepted ones. A rejected rule must fail when it is built, and the error
+# must name the rule ("my-rule"), so a user with 20 rules knows which one is broken. The
+# blank-name case cannot name it, so it checks the reason.
 
-def test_rule_without_tag_and_message_is_rejected():
-    # Arrange + Act + Assert in one: building the rule must fail, and the error must
-    # name the rule ("my-rule"), so a user with 20 rules knows which one is broken.
+
+@pytest.mark.parametrize("name", ["", "   ", "\t"])
+def test_blank_rule_name_is_rejected(name):
+    with pytest.raises(ValueError, match="name cannot be empty"):
+        rules.Rule(name=name, match=rules.Match(tag="tag", message="message"))
+
+
+@pytest.mark.parametrize(
+    ("tag", "message"),
+    [(None, None), ("", None), (None, ""), ("", ""), ("", "x"), ("X", ""), (" ", "x"), ("X", " ")],
+)
+def test_rule_without_or_empty_tag_and_message_is_rejected(tag, message):
     with pytest.raises(ValueError, match="my-rule"):
-        rules.Rule(name="my-rule", match=rules.Match())
+        rules.Rule(
+            name="my-rule",
+            match=rules.Match(tag=tag, message=message),
+        )
+
+
+def test_rule_with_unknown_kind_is_rejected():
+    with pytest.raises(ValueError, match="my-rule"):
+        rules.Rule(name="my-rule", match=rules.Match(tag="tag", message="message"), kind="other")
 
 
 @pytest.mark.parametrize(
@@ -89,10 +111,94 @@ def test_repeat_rule_requires_min_count_and_within(min_count, within):
         )
 
 
-@todo
+@pytest.mark.parametrize(
+    ("min_count", "within"), [(3, None), (None, timedelta(minutes=10)), (3, timedelta(minutes=10))]
+)
+def test_match_rule_with_min_count_or_within_is_rejected(min_count, within):
+    with pytest.raises(ValueError, match="my-rule"):
+        rules.Rule(
+            name="my-rule",
+            match=rules.Match(message="x"),
+            kind="match",
+            min_count=min_count,
+            within=within,
+        )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(-1, 10), (10, -1), (-1, -1)],
+)
+def test_rule_with_context_before_or_after_negative_is_rejected(before, after):
+    with pytest.raises(ValueError, match="my-rule"):
+        rules.Rule(
+            name="my-rule",
+            match=rules.Match(tag="tag", message="message"),
+            context=rules.Context(before=before, after=after),
+        )
+
+
+@pytest.mark.parametrize(("tag", "message"), [("[", "x"), ("x", "[")])
+def test_match_rule_with_invalid_regex_is_rejected(tag, message):
+    with pytest.raises(ValueError, match="my-rule"):
+        rules.Rule(
+            name="my-rule",
+            match=rules.Match(tag=tag, message=message, regex=True),
+        )
+
+
+@pytest.mark.parametrize(
+    ("tag", "message"), [(r"ActivityManager", r"ANR in \S+"), (r"Activity.*", r"\S+")]
+)
+def test_match_rule_with_valid_regex_is_accepted(tag, message):
+    rule = rules.Rule(
+        name="my-rule",
+        match=rules.Match(tag=tag, message=message, regex=True),
+    )
+    assert rule.match.tag == tag
+    assert rule.match.message == message
+    assert rule.match.regex
+
+
+@pytest.mark.parametrize("min_level", ["X", "e", "", " "])
+def test_match_rule_with_invalid_min_level_is_rejected(min_level):
+    with pytest.raises(ValueError, match="my-rule"):
+        rules.Rule(
+            name="my-rule",
+            match=rules.Match(tag="tag", message="message", min_level=min_level),
+        )
+
+
+def test_plain_match_rule_is_accepted():
+    # Must not raise; `kind` is left at its default ("match").
+    rules.Rule(name="my-rule", match=rules.Match(tag="tag", message="message"))
+
+
+def test_plain_repeat_rule_is_accepted():
+    # Must not raise; min_count=2 is the lowest value the check allows.
+    rules.Rule(
+        name="my-rule",
+        match=rules.Match(tag="tag", message="message"),
+        kind="repeat",
+        min_count=2,
+        within=timedelta(minutes=10),
+    )
+
+
+# Built-in rules.
+
+
 def test_builtin_rule_names_are_unique():
-    # TODO: names in rules.BUILTIN_RULES are unique, crash and anr are always_keep.
-    ...
+    names = [r.name for r in rules.BUILTIN_RULES]
+    duplicates = [name for name, count in Counter(names).items() if count > 1]
+    assert duplicates == []
+
+
+@pytest.mark.parametrize("name", ["crash", "anr"])
+def test_critical_builtin_rules_are_always_keep(name):
+    by_name = {r.name: r for r in rules.BUILTIN_RULES}
+    assert name in by_name, f"built-in rule {name!r} is missing"
+    assert by_name[name].always_keep
 
 
 # --- helpers ----------------------------------------------------------------------------
@@ -116,13 +222,17 @@ def test_level_at_least_rejects_unknown_levels(level, minimum):
 
 @todo
 def test_rule_matches_message_substring(records):
-    # TODO: the crash rule matches the record on line 6 and no other record.
+    # TODO: a rule with only message="disconnected" matches line 5 and no other record (the
+    #   message "disconnected from example-network" contains it). Use a message-only rule: the
+    #   built-in rules also check tag and level, so they would not isolate substring matching.
     ...
 
 
 @todo
 def test_rule_matches_requires_all_given_fields(records):
-    # TODO: a rule with tag="ActivityManager" and message="ANR in" matches line 11 only.
+    # TODO: tag="ActivityManager" + message="ANR in" matches line 11 only; with one field changed
+    #   it matches nothing: tag="AndroidRuntime" + message="ANR in", or tag="ActivityManager"
+    #   + message="FATAL EXCEPTION". Each field alone would match, so only AND explains it.
     ...
 
 
@@ -153,7 +263,8 @@ def test_overlapping_blocks_are_merged():
 
 @todo
 def test_default_level_drops_info_and_debug_noise(records):
-    # TODO: with min_level="W" the lines 1-4 and 10 are gone, line 5 is kept.
+    # TODO: with min_level="W" lines 1-4, 10 and 16 are gone and line 5 is kept. Line 14 (D,
+    #   other pid inside the ANR block) depends on the `follow` decision; leave it out of here.
     ...
 
 
@@ -189,7 +300,8 @@ def test_repeats_inside_a_protected_block_are_not_collapsed():
 
 @todo
 def test_since_and_until_select_a_time_window(records):
-    # TODO: since=10:00:04, until=10:00:06 (decide if until is inclusive): only lines 5-10.
+    # TODO: min_level="V", since=10:00:04, until=10:00:06: lines 5-10 if `until` is inclusive,
+    #   5-9 if not (decide). min_level="V" is needed: the default "W" would also drop line 10.
     ...
 
 
