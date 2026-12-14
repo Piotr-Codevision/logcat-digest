@@ -41,7 +41,7 @@ SAMPLE_LOG = """\
 #  6-9    crash block (always kept)
 # 10      unrelated info line
 # 11-13   ANR block, same pid/tid/tag
-# 14      other pid in the middle of the ANR block (does `follow` skip it?)
+# 14      other pid in the middle of the ANR block (`follow` skips over it, so it is inside)
 # 15      last line of the ANR block
 # 16      noise after the blocks
 
@@ -50,6 +50,11 @@ SAMPLE_LOG = """\
 def records():
     # A fixed year: threadtime has none, and a test must not depend on today's date.
     return parse_lines(SAMPLE_LOG.splitlines(keepends=True), year=2024)
+
+
+def matching_lines(records, rule):
+    """Helper: line numbers of the records that `rule` matches."""
+    return {r.line_no for r in records if filters.rule_matches(rule, r)}
 
 
 def run_filter(records, rule_set=None, **option_kwargs):
@@ -84,6 +89,19 @@ def test_rule_without_or_empty_tag_and_message_is_rejected(tag, message):
             name="my-rule",
             match=rules.Match(tag=tag, message=message),
         )
+
+
+@pytest.mark.parametrize("tag", ["AndroidRuntime ", " AndroidRuntime", "\tAndroidRuntime\n"])
+@pytest.mark.parametrize("regex", [False, True], ids=["plain", "regex"])
+def test_rule_with_whitespace_around_tag_is_rejected(tag, regex):
+    # The parser strips whitespace around log tags, so such a tag could never match.
+    with pytest.raises(ValueError, match="my-rule.*whitespace"):
+        rules.Rule(name="my-rule", match=rules.Match(tag=tag, message="x", regex=regex))
+
+
+def test_rule_with_whitespace_around_message_is_accepted():
+    # Must not raise: a message is a substring, so "ANR in " (with a trailing space) is valid.
+    rules.Rule(name="my-rule", match=rules.Match(message=" ANR in "))
 
 
 def test_rule_with_unknown_kind_is_rejected():
@@ -201,7 +219,7 @@ def test_critical_builtin_rules_are_always_keep(name):
     assert by_name[name].always_keep
 
 
-# --- helpers ----------------------------------------------------------------------------
+# --- level_at_least -------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -209,7 +227,7 @@ def test_critical_builtin_rules_are_always_keep(name):
     [("E", "W", True), ("W", "W", True), ("I", "W", False), ("V", "F", False), ("F", "V", True)],
 )
 def test_level_at_least(level, minimum, expected):
-    assert expected == filters.level_at_least(level, minimum)
+    assert filters.level_at_least(level, minimum) == expected
 
 
 @pytest.mark.parametrize(
@@ -220,20 +238,77 @@ def test_level_at_least_rejects_unknown_levels(level, minimum):
         filters.level_at_least(level, minimum)
 
 
-@todo
+# --- rule_matches -----------------------------------------------------------------------
+# Each test checks one matching rule from rules.Match and compares the set of matching line
+# numbers, so a failure reads "{5, 9} != {5}" and the SAMPLE_LOG notes say what line 9 is.
+
+
 def test_rule_matches_message_substring(records):
-    # TODO: a rule with only message="disconnected" matches line 5 and no other record (the
-    #   message "disconnected from example-network" contains it). Use a message-only rule: the
-    #   built-in rules also check tag and level, so they would not isolate substring matching.
-    ...
+    # "disconnected" is only part of line 5's message, so a match proves substring, not
+    # equality. Message-only rule: the built-in rules also check tag and level.
+    rule = rules.Rule(name="my-rule", match=rules.Match(message="disconnected"))
+
+    assert matching_lines(records, rule) == {5}
 
 
-@todo
-def test_rule_matches_requires_all_given_fields(records):
-    # TODO: tag="ActivityManager" + message="ANR in" matches line 11 only; with one field changed
-    #   it matches nothing: tag="AndroidRuntime" + message="ANR in", or tag="ActivityManager"
-    #   + message="FATAL EXCEPTION". Each field alone would match, so only AND explains it.
-    ...
+@pytest.mark.parametrize(
+    ("tag", "message", "expected"),
+    [
+        ("ActivityManager", "ANR in", {11}),
+        ("AndroidRuntime", "ANR in", set()),
+        ("ActivityManager", "FATAL EXCEPTION", set()),
+    ],
+    ids=["both-match", "tag-differs", "message-differs"],
+)
+def test_rule_matches_requires_all_given_fields(records, tag, message, expected):
+    # Each field alone matches some record, so an empty result can only mean AND.
+    rule = rules.Rule(name="my-rule", match=rules.Match(tag=tag, message=message))
+
+    assert matching_lines(records, rule) == expected
+
+
+@pytest.mark.parametrize(
+    ("min_level", "expected"),
+    [("W", set()), ("D", {2, 3, 4, 14, 16})],
+    ids=["below-min-level", "at-min-level"],
+)
+def test_rule_matches_respects_min_level(records, min_level, expected):
+    # The heartbeat lines are all D: the same rule matches all of them or none, depending
+    # only on min_level. The "D" case stops a rule_matches that rejects everything.
+    rule = rules.Rule(name="my-rule", match=rules.Match(message="heartbeat", min_level=min_level))
+
+    assert matching_lines(records, rule) == expected
+
+
+@pytest.mark.parametrize(
+    ("tag", "message", "expected"),
+    [
+        ("Activity", None, set()),
+        ("Activity.*", "ANR in", {11}),
+        (None, r"PID: \d+", {7, 12}),
+    ],
+    ids=["tag-fullmatch", "tag-pattern", "message-search"],
+)
+def test_rule_matches_regex(records, tag, message, expected):
+    # Tag uses fullmatch: "Activity" must not match "ActivityManager".
+    # Message uses search: line 7 has "PID: 400" in the middle of its message.
+    rule = rules.Rule(name="my-rule", match=rules.Match(tag=tag, message=message, regex=True))
+
+    assert matching_lines(records, rule) == expected
+
+
+def test_rule_matches_ignores_continuation_lines():
+    # SAMPLE_LOG has no continuation lines, so this test builds its own input: the trigger
+    # text appears only on a line the parser attaches to the previous record.
+    log = [
+        "12-04 10:00:00.000   400   400 E AndroidRuntime: Process died\n",
+        "FATAL EXCEPTION on a continuation line\n",
+    ]
+    records = parse_lines(log, year=2024)
+    assert records[0].continuation, "setup: the second line must be a continuation line"
+    rule = rules.Rule(name="my-rule", match=rules.Match(message="FATAL EXCEPTION"))
+
+    assert matching_lines(records, rule) == set()
 
 
 # --- blocks -----------------------------------------------------------------------------
@@ -247,8 +322,8 @@ def test_crash_block_covers_the_whole_stack_trace(records):
 
 @todo
 def test_follow_attaches_same_thread_lines_across_other_pids(records):
-    # TODO: the ANR block spans lines 11-15, including the other-pid line 14 (or not: decide
-    #   in find_blocks, then make this test say it). The line after the block is not included.
+    # TODO: the ANR block spans lines 11-15: `follow` skips over the other-pid line 14, so it is
+    #   inside the block. Line 16 (other pid, no same-thread record after it) is not included.
     ...
 
 
@@ -263,8 +338,8 @@ def test_overlapping_blocks_are_merged():
 
 @todo
 def test_default_level_drops_info_and_debug_noise(records):
-    # TODO: with min_level="W" lines 1-4, 10 and 16 are gone and line 5 is kept. Line 14 (D,
-    #   other pid inside the ANR block) depends on the `follow` decision; leave it out of here.
+    # TODO: with min_level="W" lines 1-4, 10 and 16 are gone and line 5 is kept. Line 14 (D)
+    #   is kept too, because it lies inside the always_keep ANR block.
     ...
 
 
@@ -276,7 +351,8 @@ def test_crash_survives_a_narrow_tag_and_high_level_filter(records):
 
 @todo
 def test_anr_block_is_kept_whole_even_with_level_error(records):
-    # TODO: DESIGN.md acceptance criterion 6, on the sample log (line 14 per your decision).
+    # TODO: DESIGN.md acceptance criterion 6, on the sample log: with min_level="E", lines 11-15
+    #   are all kept, including the D line 14 inside the block.
     ...
 
 

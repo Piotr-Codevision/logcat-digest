@@ -24,8 +24,10 @@ LEVELS = ("V", "D", "I", "W", "E", "F")
 class Match:
     """What selects the trigger line of a rule.
 
-    At least one of tag/message must be set; a set one must not be blank. All fields that are
-    set must match (AND). Validated by Rule, so errors can name the rule.
+    At least one of tag/message must be set; a set one must not be blank. A tag must not have
+    leading or trailing whitespace (the parser strips it from log tags, so such a tag could
+    never match); a message may, as it is a substring. All fields that are set must match
+    (AND). Validated by Rule, so errors can name the rule.
     """
 
     tag: str | None = None
@@ -48,23 +50,29 @@ class Match:
 class Context:
     """How much of the log around the trigger line belongs to the block."""
 
+    # Number of records (not raw lines) to keep before / after the trigger. A record's
+    # continuation lines always travel with it, so a block never cuts a record in half.
     before: int = 0
     after: int = 0
-    # TODO: decide the unit of before/after: records (simplest, since continuation lines travel
-    #   with their record) or raw lines including continuations? Write the choice down here.
-    # Also keep the following records with the same pid/tid/tag as the trigger (stack frames,
-    # ANR report lines), even beyond `after`. In the eval case every ANR report line is its own
-    # record with the trigger's pid/tid/tag (680/2659 ActivityManager), so `follow` alone cuts it.
-    # TODO: decide whether `after` is a cap on `follow` or an addition to it, and whether
-    #   `follow` may skip interleaved lines from other pids (see the test at
-    #   test_follow_attaches_same_thread_lines_across_other_pids).
+    # follow=False: the block ends exactly `after` records after the trigger.
+    # follow=True: the block ends at the last record with the trigger's pid/tid/tag (stack
+    # frames, ANR report lines) within the next `after` records. So `after` is a cap on
+    # `follow`, not an addition to it: `follow` finds the real end, `after` stops a chatty
+    # thread from swallowing the log. Records from other pids/tids in between are skipped over,
+    # not a stop: losing part of a crash is worse than keeping a few noise lines. A Block is a
+    # contiguous range, so those in-between records end up inside it.
+    # In the eval case every ANR report line is its own record with the trigger's pid/tid/tag
+    # (680/2659 ActivityManager), so `follow` alone cuts it.
     follow: bool = False
 
 
 @dataclass(frozen=True)
 class Rule:
-    """One filtering rule. Validated when built: a mistake raises ValueError naming the rule,
-    because a typo must never mean "matches nothing" (see DESIGN.md)."""
+    """One filtering rule.
+
+    Validated when built: a mistake raises ValueError naming the rule, because a typo must
+    never mean "matches nothing" (see DESIGN.md).
+    """
 
     name: str
     match: Match
@@ -82,51 +90,53 @@ class Rule:
             raise ValueError("Rule name cannot be empty")
 
         if is_blank(self.match.tag):
-            raise ValueError(f"Rule: {self.name}: Empty tag is not allowed")
+            raise ValueError(f"Rule: {self.name}: tag must not be empty")
+
+        # The parser strips whitespace around log tags, so "AndroidRuntime " could never match.
+        if self.match.tag is not None and self.match.tag != self.match.tag.strip():
+            raise ValueError(
+                f"Rule: {self.name}: tag {self.match.tag!r} has leading or trailing whitespace"
+            )
 
         if is_blank(self.match.message):
-            raise ValueError(f"Rule: {self.name}: Empty message is not allowed")
+            raise ValueError(f"Rule: {self.name}: message must not be empty")
 
-        if not self.match.tag and not self.match.message:
-            raise ValueError(f"Rule: {self.name}: Either tag or message must be specified")
+        # Blank values are rejected above, so only None ("not given") is left here.
+        if self.match.tag is None and self.match.message is None:
+            raise ValueError(f"Rule: {self.name}: either tag or message must be specified")
 
         if self.kind == "repeat":
             if self.min_count is None or self.min_count < 2:
-                raise ValueError(f"Rule: {self.name}: kind {self.kind} requires min_count >= 2")
+                raise ValueError(f"Rule: {self.name}: kind 'repeat' requires min_count >= 2")
             if self.within is None or self.within <= timedelta(0):
-                raise ValueError(f"Rule: {self.name}: kind {self.kind} requires within > 0")
+                raise ValueError(f"Rule: {self.name}: kind 'repeat' requires within > 0")
         elif self.kind == "match":
             if self.min_count is not None or self.within is not None:
-                raise ValueError(
-                    f"Rule: {self.name}: kind {self.kind} must not set min_count / within"
-                )
+                raise ValueError(f"Rule: {self.name}: kind 'match' must not set min_count / within")
         else:
-            raise ValueError(f"Rule: {self.name}: unknown kind: {self.kind}")
+            raise ValueError(f"Rule: {self.name}: unknown kind {self.kind!r}")
 
         if self.context.before < 0 or self.context.after < 0:
             raise ValueError(f"Rule: {self.name}: context before / after must not be negative")
 
-        # Compiled here only to fail early on a bad pattern.
-        # TODO: decide where compiled patterns live for matching (a frozen dataclass cannot
-        #   assign fields): an lru_cache-wrapped compile helper in filters.py is the simplest.
+        # Compiled here only to fail early on a bad pattern. Matching (filters.py) passes the
+        # pattern strings to re.fullmatch / re.search; re's built-in cache keeps them compiled.
         if self.match.regex:
-            if self.match.tag is not None:
+            for field_name, pattern in (("tag", self.match.tag), ("message", self.match.message)):
+                if pattern is None:
+                    continue
                 try:
-                    re.compile(self.match.tag)
+                    re.compile(pattern)
                 except re.error as e:
                     raise ValueError(
-                        f"Rule: {self.name}: invalid regex {self.match.tag!r}: {e}"
-                    ) from e
-            if self.match.message is not None:
-                try:
-                    re.compile(self.match.message)
-                except re.error as e:
-                    raise ValueError(
-                        f"Rule: {self.name}: invalid regex {self.match.message!r}: {e}"
+                        f"Rule: {self.name}: invalid {field_name} regex {pattern!r}: {e}"
                     ) from e
 
         if self.match.min_level is not None and self.match.min_level not in LEVELS:
-            raise ValueError(f"Rule: {self.name}: unknown min_level: {self.match.min_level}")
+            raise ValueError(
+                f"Rule: {self.name}: unknown min_level {self.match.min_level!r}, "
+                f"allowed: {', '.join(LEVELS)}"
+            )
 
 
 # Built-in rules. The critical ones are on by default and `always_keep` (see DESIGN.md).
@@ -148,7 +158,7 @@ BUILTIN_RULES: tuple[Rule, ...] = (
         # dumping", has the same pid/tid, so `before` must stay 0.
         # tag and min_level stop an app line mentioning "ANR in" from opening a 60-line
         # always_keep block.
-        # TODO: once Context decides that `after` caps `follow`, 60 leaves headroom over 33.
+        # `after` caps `follow` (see Context): 60 leaves headroom over the 33 lines.
         context=Context(after=60, follow=True),
         always_keep=True,
     ),

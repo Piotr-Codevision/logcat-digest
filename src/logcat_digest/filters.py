@@ -10,6 +10,7 @@ This module must stay pure (no I/O, no printing, no import of llm/anthropic): it
 reused by another project. Reading files, parsing CLI arguments and printing belong in cli.py.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -82,18 +83,38 @@ def level_at_least(level: str, minimum: str) -> bool:
 
 
 def rule_matches(rule: Rule, record: LogRecord) -> bool:
-    """True if `record` is a trigger line of `rule` (tag, message and min_level)."""
-    # TODO: substring or regex per rule.match.regex; all given fields must match (AND).
-    # TODO: do not match against continuation lines, only the record's own message? Or also
-    #   the continuation text? Decide, and test it with the stack-trace case.
-    raise NotImplementedError("TODO: rule_matches")
+    """True if `record` is a trigger line of `rule` (tag, message and min_level).
+
+    Only the record's own message is matched, never its continuation lines: a trigger is the
+    line that starts an event, and the lines that follow belong to its block (Context), not to
+    new triggers. Matching them too would make one crash fire its rule several times.
+    """
+    tag = rule.match.tag
+    if tag is not None:
+        tag_ok = re.fullmatch(tag, record.tag) if rule.match.regex else tag == record.tag
+        if not tag_ok:
+            return False
+
+    message = rule.match.message
+    if message is not None:
+        if rule.match.regex:
+            message_ok = re.search(message, record.message)
+        else:
+            message_ok = message in record.message
+
+        if not message_ok:
+            return False
+
+    min_level = rule.match.min_level
+    return min_level is None or level_at_least(record.level, min_level)
 
 
 def find_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block]:
     """Blocks for all rules of kind "match": trigger line plus context."""
     # TODO: for each trigger record, build a Block from rule.context:
-    #   - `before` / `after` lines around the trigger (clamp to the list bounds);
-    #   - if `follow`, extend `end` while the next records share pid/tid/tag with the trigger.
+    #   - `before` / `after` records around the trigger (clamp to the list bounds);
+    #   - if `follow`, `end` is just past the last record with the trigger's pid/tid/tag within
+    #     the next `after` records; other pids/tids in between are skipped (see rules.Context).
     # TODO: copy rule.always_keep onto the Block.
     raise NotImplementedError("TODO: find_blocks")
 

@@ -3,7 +3,7 @@
 Short description of planned functionality, intended as input for backlog planning.
 Implementation is done by the owner; Claude is used for brainstorming, review and design alignment.
 
-_Last updated: 2026-12-11._
+_Last updated: 2026-12-14._
 
 ## Purpose
 
@@ -126,7 +126,7 @@ A `Rule` is a small immutable dataclass:
 | `name` | Short identifier used in stats and in the digest (`crash`, `anr`, ...). Unique. |
 | `kind` | `match` (default) or `repeat`. |
 | `match` | What selects the trigger line: optional `tag` (exact or regex), optional `message` (substring or regex), optional minimum `level`. At least one of tag/message is required. |
-| `context` | Lines to keep `before` and `after` the trigger, and whether to follow the same `pid`/`tid`/`tag` after it (`follow`), so stack-trace frames and continuations stay attached. |
+| `context` | Records (not raw lines) to keep `before` and `after` the trigger, and whether to follow the same `pid`/`tid`/`tag` after it (`follow`), so stack-trace frames and report lines stay attached. A record's continuation lines always stay with it. See "Behaviour", point 7. |
 | `min_count`, `within` | Only for `repeat`: the rule fires when the trigger occurs at least `min_count` times within the `within` time span (e.g. 3 times in 10 minutes). |
 | `always_keep` | The matched block is kept whole regardless of level, tag and time filters. True for the built-in crash, ANR and tombstone rules. |
 
@@ -149,6 +149,12 @@ Built-in rules, shipped in `rules.py`:
 5. The built-in critical rules are on by default. Turning one off is explicit and visible in the
    output header, so a digest cannot silently miss crashes.
 6. Rule order does not matter: matching is a union, not a first-match-wins chain.
+7. Block end: without `follow`, a block ends exactly `after` records after the trigger. With
+   `follow`, it ends at the last record with the trigger's `pid`/`tid`/`tag` within the next
+   `after` records: `follow` finds the real end, and `after` is a cap that stops a chatty thread
+   from swallowing the log (not an addition to it). Records from other threads in between are
+   skipped over, not treated as the end, and stay inside the block, because a block is a
+   contiguous range. Losing part of a crash is worse than keeping a few noise lines.
 
 ### Window mode
 
@@ -288,8 +294,10 @@ deliberately last and must not take time away from the MCP server.
   before adding any caching code.
 - Eval grading: which findings must be present (crash/ANR first, correct line numbers) and how
   much wording variation is tolerated.
-- Rule context: is "N lines before/after plus follow the same pid/tid/tag" enough to cut an ANR
-  or a tombstone cleanly, or does a block need an explicit end marker per rule?
+- Rule context: "N records before/after plus follow the same pid/tid/tag, capped by `after`"
+  (see "Behaviour", point 7) cuts the ANR in the first eval case cleanly. Still open: is it
+  enough for a crash trace and a tombstone, or does a block need an explicit end marker per
+  rule? Check on emulator captures; add a gap limit only if real logs show the need.
 - Boot-loop rule: which log line reliably marks a system server start on AAOS and on a phone
   emulator, and what thresholds avoid false positives? Check on real emulator logs first.
 - Configuration format: JSON (no comments, but easy for other tools to write) or TOML (comments,
