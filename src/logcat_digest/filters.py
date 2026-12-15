@@ -42,22 +42,32 @@ class KeptRecord:
     """A record that survived filtering."""
 
     record: LogRecord
-    # Number of identical consecutive lines this one stands for (1 = not collapsed).
-    # TODO: decide whether the count lives here or as a new field on LogRecord; redact.py and
-    #   the prompt builder will need it either way.
+    # Number of identical consecutive records this one stands for (1 = not collapsed). `record`
+    # is the first of them; `last_line_no` is the line number of the last one (its first line,
+    # like Block.last_line), None if not collapsed.
     repeat_count: int = 1
+    last_line_no: int | None = None
     # Names of the rules that selected this record (empty = passed the basic filters only).
     rules: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Block:
-    """A run of records selected by one rule: trigger plus context."""
+    """A run of records selected by one rule: trigger plus context.
+
+    Records are identified by their line number everywhere outside find_blocks: it is unique,
+    never changes, and survives filtering (a list index does not). This assumes one input (a
+    file or stdin), where the parser numbers lines in increasing order; reading several files
+    at once would need (file, line number) as the identity.
+    """
 
     rule: str
-    # Indices into the record list; `end` is exclusive.
-    start: int
-    end: int
+    # Line numbers of the first and the last record, both inclusive. `last_line` is the FIRST
+    # line of the last record: its continuation lines belong to the block too, but are not
+    # counted here. To show the real end ("lines 6-12", not "lines 6-9"), the report adds the
+    # last record's continuation lines.
+    first_line: int
+    last_line: int
     always_keep: bool = False
 
 
@@ -141,8 +151,9 @@ def find_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block
 
     `before`/`after` count records. With `follow`, the block ends at the last record from the
     trigger's thread, capped by `after` and by the gap limit (FOLLOW_MAX_GAP).
-    Blocks may overlap and are not merged: filter_records turns them into sets of record
-    indices, so a record inside several blocks is still kept once (see DESIGN.md, "Behaviour").
+    Blocks may overlap and are not merged: filter_records turns them into sets of line numbers,
+    so a record inside several blocks is still kept once (see DESIGN.md, "Behaviour").
+    List indices are used only inside this function, because `before`/`after` count records.
     """
     blocks: list[Block] = []
 
@@ -155,7 +166,14 @@ def find_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block
             window_end = min(len(records), index + 1 + rule.context.after)
             end = _follow_end(records, index, window_end) if rule.context.follow else window_end
 
-            blocks.append(Block(rule=rule.name, start=start, end=end, always_keep=rule.always_keep))
+            blocks.append(
+                Block(
+                    rule=rule.name,
+                    first_line=records[start].line_no,
+                    last_line=records[end - 1].line_no,
+                    always_keep=rule.always_keep,
+                )
+            )
 
     return blocks
 
@@ -170,27 +188,60 @@ def find_repeat_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> lis
     raise NotImplementedError("TODO: find_repeat_blocks")
 
 
+def _in_time_window(record: LogRecord, options: FilterOptions) -> bool:
+    """True if since <= timestamp < until (half-open, see FilterOptions); None = no bound."""
+    if options.since is not None and record.timestamp < options.since:
+        return False
+    return options.until is None or record.timestamp < options.until
+
+
 def apply_basic_filters(
     records: list[LogRecord], options: FilterOptions, keep: set[int]
 ) -> list[LogRecord]:
-    """Level, tag and time filters. Records whose index is in `keep` bypass all of them.
+    """Level, tag and time filters. Records whose line number is in `keep` bypass all of them.
 
     `keep` is built by filter_records: always_keep blocks, plus the other blocks' records that
     are inside the time window (see DESIGN.md, "Behaviour", point 2).
     """
-    # TODO: min_level, tags (exact match; empty tuple = all), since/until (half-open, see
-    #   FilterOptions). Put the time check in a small helper, e.g. _in_time_window(record,
-    #   options): filter_records needs it too, to build `keep`.
-    raise NotImplementedError("TODO: apply_basic_filters")
+    filtered_records: list[LogRecord] = []
+
+    for record in records:
+        if record.line_no in keep:
+            filtered_records.append(record)
+            continue
+
+        if not level_at_least(record.level, options.min_level):
+            continue
+
+        # An empty `tags` means every tag.
+        if options.tags and record.tag not in options.tags:
+            continue
+
+        if not _in_time_window(record, options):
+            continue
+
+        filtered_records.append(record)
+
+    return filtered_records
 
 
-def collapse_repeats(records: list[LogRecord], protected: set[int]) -> list[KeptRecord]:
-    """Collapse consecutive identical lines into one with a counter."""
-    # TODO: "identical" = same tag, level and message (not the timestamp or pid?). Decide.
-    #   Normalizing numbers/hex is an open design question; start with exact duplicates.
-    # TODO: never collapse inside protected (always_keep) blocks.
-    # TODO: the collapsed record keeps the line number of the FIRST occurrence; consider whether
-    #   the last line number should also be kept (for "lines 120-340").
+def collapse_repeats(kept: list[KeptRecord], protected: set[int]) -> list[KeptRecord]:
+    """Collapse consecutive identical records into one with a counter.
+
+    "Consecutive" means next to each other in `kept`, the already filtered list. "Identical"
+    means the same pid, tag, level, message, continuation text and rule labels; the timestamp,
+    tid and line numbers may differ. A different pid is kept apart on purpose: it shows that a
+    process was restarted. A different tid is not: apps and system_server log the same message
+    from changing threads of a pool, which is not an event. Records whose line number is in
+    `protected` (always_keep blocks) are never collapsed and end a run. See DESIGN.md,
+    "Behaviour", point 3.
+    """
+    # TODO: compare continuation lines by their text only: they are (line_no, text) pairs and
+    #   the line numbers always differ. A small helper that builds the comparison key keeps
+    #   the loop short.
+    # TODO: the result keeps the FIRST record of a run, with repeat_count = run length and
+    #   last_line_no = line number of the last record of the run (None when not collapsed).
+    # TODO: exact duplicates only; masking numbers/hex is an open question in DESIGN.md.
     raise NotImplementedError("TODO: collapse_repeats")
 
 
@@ -204,16 +255,20 @@ def filter_records(
     Order (see DESIGN.md, "Behaviour"):
     """
     # TODO: 1. blocks = find_blocks(...) + find_repeat_blocks(...). Blocks are not merged:
-    #          steps 2 and 5 work on index sets, where overlapping blocks need no extra care.
-    # TODO: 2. from the blocks, build two lookups over record indices:
-    #          - protected: set of indices inside always_keep blocks;
-    #          - selected_by: index -> names of the rules whose blocks contain it
+    #          steps 2 and 3 work on sets of line numbers, where overlaps need no extra care.
+    # TODO: 2. from the blocks, build two lookups keyed by line number. Do not test every record
+    #          against every block (records x blocks steps: slow with a rule that fires often).
+    #          Build position = {r.line_no: i for i, r in enumerate(records)} once; a block's
+    #          records are then records[position[b.first_line] : position[b.last_line] + 1].
+    #          - protected: set of line numbers inside always_keep blocks;
+    #          - selected_by: line number -> names of the rules whose blocks contain it
     #            (for KeptRecord.rules; a record in two blocks gets both names).
-    # TODO: 3. keep = protected | {i in selected_by whose record is inside the time window}:
-    #          every block bypasses level and tag, only always_keep bypasses the time window.
-    #          Apply the basic filters with that `keep`. In window mode, apply only the time
-    #          window and the level filter, then keep everything that is left.
-    # TODO: 4. collapse_repeats, never inside protected blocks.
+    # TODO: 3. keep = protected | {line numbers in selected_by whose record is inside the time
+    #          window}: every block bypasses level and tag, only always_keep bypasses the time
+    #          window. Apply the basic filters with that `keep`. In window mode, apply only the
+    #          time window and the level filter, then keep everything that is left.
+    # TODO: 4. wrap each filtered record: KeptRecord(record, rules=selected_by.get(...)), then
+    #          collapse_repeats(kept, protected).
     # TODO: 5. fill FilterStats: lines_before = len(records) (count continuation lines too?
     #          decide), lines_after, and rule_hits for EVERY rule, zero included. One block is
     #          one hit; count from the blocks, not from the kept records.

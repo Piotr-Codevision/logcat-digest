@@ -141,9 +141,14 @@ Built-in rules, shipped in `rules.py`:
 ### Behaviour
 
 1. Rules produce **blocks**: a trigger line plus its context. Blocks may overlap and are not
-   merged: the filter turns them into sets of record indices (one set of protected records from
+   merged: the filter turns them into sets of line numbers (one set of protected records from
    `always_keep` blocks, and for each record the rules that selected it), so a record inside
-   several blocks is kept once and lists every rule. Merged ranges ("lines 479-511") are a
+   several blocks is kept once and lists every rule. A block is stored as its first and last
+   line number: outside block extraction, a record is identified by its line number, which is
+   unique and survives filtering (a list position does not). This holds for one input (a file
+   or stdin); reading several files at once would need (file, line number). A block's last line
+   number is the first line of its last record; the report adds that record's continuation
+   lines to show the real end. Merged ranges ("lines 479-511") are a
    matter for the report, and are built there when it needs them.
 2. Level, tag and time filters (`--level`, `--tag`, `--since`, `--until`) apply to records
    outside blocks. A rule means "I want these lines", so the records of **every** block bypass
@@ -154,7 +159,15 @@ Built-in rules, shipped in `rules.py`:
    The time window is half-open: `since <= time < until`, like `range()`. Consecutive windows
    (10:00–10:30, 10:30–11:00) then neither overlap nor leave a hole. If `--until 10:30` should
    mean "to the end of 10:30", the CLI passes 10:31 to the filter; the filter stays simple.
-3. Repeat collapsing runs after block selection and never collapses inside an `always_keep` block.
+3. Repeat collapsing runs after block selection and filtering, on records that are next to each
+   other in the filtered list. Records are identical when everything but the timestamp, the tid
+   and the line numbers is equal: pid, tag, level, message, the text of continuation lines, and the
+   rules that selected them. A different pid is not collapsed: it shows a process restart. The
+   tid is ignored: apps and `system_server` log the same message from changing pool threads
+   (binder, executors), and keeping them apart blocked a quarter of the collapses in the first
+   eval case (12 instead of 16).
+   The collapsed record keeps the first record, a count, and the last line number ("lines 2-4,
+   ×3"). It never collapses inside an `always_keep` block; a protected record ends a run.
 4. Every kept line keeps its original line number. The stats report, per rule, how many times it
    fired and how many lines it contributed.
 5. The built-in critical rules are on by default. Turning one off is explicit and visible in the

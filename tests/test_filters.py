@@ -6,7 +6,7 @@ marker when you start on one. The sample log is hand-written with made-up values
 """
 
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -52,11 +52,6 @@ def records():
     return parse_lines(SAMPLE_LOG.splitlines(keepends=True), year=2024)
 
 
-def block_lines(records, block):
-    """Helper: (first, last) line number of a block, both inclusive."""
-    return records[block.start].line_no, records[block.end - 1].line_no
-
-
 def only_block(blocks, rule_name):
     """Helper: the single block of `rule_name`; fails if there is not exactly one."""
     found = [b for b in blocks if b.rule == rule_name]
@@ -75,6 +70,11 @@ def run_filter(records, rule_set=None, **option_kwargs):
     return filters.filter_records(
         records, rules.BUILTIN_RULES if rule_set is None else rule_set, options
     )
+
+
+def at(second):
+    """Helper: a SAMPLE_LOG timestamp, 12-04 10:00:<second> in the fixture's year."""
+    return datetime(2024, 12, 4, 10, 0, second)
 
 
 # --- rules.py ---------------------------------------------------------------------------
@@ -331,7 +331,7 @@ def test_crash_block_covers_the_whole_stack_trace(records):
     # (same pid/tid/tag) and stops there; nothing else in SAMPLE_LOG is from that thread.
     blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
     crash = only_block(blocks, "crash")
-    assert block_lines(records, crash) == (6, 9)
+    assert (crash.first_line, crash.last_line) == (6, 9)
     assert crash.always_keep
 
 
@@ -340,7 +340,7 @@ def test_follow_attaches_same_thread_lines_across_other_pids(records):
     # inside the block. Line 16 comes after the last same-thread record, so it is not.
     blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
     anr = only_block(blocks, "anr")
-    assert block_lines(records, anr) == (11, 15)
+    assert (anr.first_line, anr.last_line) == (11, 15)
 
 
 def test_follow_stops_after_a_gap_longer_than_the_limit():
@@ -365,7 +365,7 @@ def test_follow_stops_after_a_gap_longer_than_the_limit():
 
     blocks = filters.find_blocks(records, (rule,))
     block = only_block(blocks, "my-rule")
-    assert block_lines(records, block) == (1, gap + 2)
+    assert (block.first_line, block.last_line) == (1, gap + 2)
 
 
 def test_rule_without_follow_ends_after_exactly_after_records(records):
@@ -379,7 +379,90 @@ def test_rule_without_follow_ends_after_exactly_after_records(records):
     )
 
     block = only_block(filters.find_blocks(records, (rule,)), "my-rule")
-    assert block_lines(records, block) == (5, 11)
+    assert (block.first_line, block.last_line) == (5, 11)
+
+
+# --- apply_basic_filters ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("option_kwargs", "expected"),
+    [
+        # Level.
+        ({}, {5, 6, 7, 8, 9, 11, 12, 13, 15}),
+        ({"min_level": "V"}, set(range(1, 17))),
+        ({"min_level": "E"}, {6, 7, 8, 9, 11, 12, 13, 15}),
+        # Tags: exact match, any of the given tags.
+        ({"min_level": "V", "tags": ("Noise",)}, {2, 3, 4, 10, 14, 16}),
+        ({"min_level": "V", "tags": ("WifiService", "AndroidRuntime")}, {5, 6, 7, 8, 9}),
+        ({"min_level": "V", "tags": ("Nois",)}, set()),
+        # Time window: half-open. Line 5 is at exactly `since`, line 10 at exactly `until`.
+        ({"min_level": "V", "since": at(4), "until": at(6)}, {5, 6, 7, 8, 9}),
+        ({"min_level": "V", "since": at(7)}, {11, 12, 13, 14, 15, 16}),
+        ({"min_level": "V", "until": at(1)}, {1}),
+        # All filters must pass: the Noise lines are below E.
+        ({"min_level": "E", "tags": ("ActivityManager", "Noise")}, {11, 12, 13, 15}),
+    ],
+    ids=[
+        "default-level-W",
+        "level-V",
+        "level-E",
+        "tag",
+        "tags-several",
+        "tag-is-exact",
+        "time-window",
+        "since-only",
+        "until-only",
+        "all-combined",
+    ],
+)
+def test_apply_basic_filters_with_options(records, option_kwargs, expected):
+    # Options not in `option_kwargs` keep their FilterOptions defaults.
+    options = filters.FilterOptions(**option_kwargs)
+
+    kept = filters.apply_basic_filters(records, options, keep=set())
+    # A sorted list, not a set: the records must also stay in their original order.
+    assert [r.line_no for r in kept] == sorted(expected)
+
+
+def test_apply_basic_filters_keeps_records_in_keep(records):
+    # Options that drop every record, so only `keep` can explain what is left. `keep` holds
+    # line numbers, the same identity as Block.first_line/last_line.
+    options = filters.FilterOptions(min_level="F", tags=("Nothing",))
+
+    kept = filters.apply_basic_filters(records, options, keep={2, 3})
+    assert [r.line_no for r in kept] == [2, 3]
+
+
+# --- collapse_repeats -------------------------------------------------------------------
+
+
+@todo
+def test_collapse_repeats_counts_a_run(records):
+    # TODO: wrap every record of SAMPLE_LOG as KeptRecord(record), protected=set(): lines 2-4
+    #   become one KeptRecord with record.line_no == 2, repeat_count == 3, last_line_no == 4;
+    #   every other record stays alone (repeat_count == 1, last_line_no is None), so 14 are
+    #   left. Lines 14 and 16 are the same heartbeat but not consecutive (line 15 between).
+    ...
+
+
+@todo
+def test_collapse_repeats_keeps_records_that_differ_apart():
+    # TODO: parametrize over what differs between two otherwise identical records: pid,
+    #   level, message, continuation text, rule labels. Each case gives two KeptRecords,
+    #   not one. A different pid is kept on purpose: it shows a process restart. Build the
+    #   records with parse_lines from two hand-written lines (rule labels: KeptRecord(...,
+    #   rules=...)). Add the cases that ARE collapsed into one record with repeat_count == 2:
+    #   only the timestamp differs, and only the tid differs (a thread pool, not an event).
+    ...
+
+
+@todo
+def test_collapse_repeats_never_collapses_protected_records(records):
+    # TODO: lines 2-4 (the same heartbeat) with protected={3}: nothing is collapsed. Line 3 is
+    #   protected, and it also ends the run, so lines 2 and 4 stay apart: three KeptRecords,
+    #   each with repeat_count == 1.
+    ...
 
 
 # --- filter_records ---------------------------------------------------------------------
@@ -422,13 +505,8 @@ def test_original_line_numbers_are_preserved(records):
 
 @todo
 def test_repeated_lines_are_collapsed_with_a_counter(records):
-    # TODO: min_level="D": lines 2-4 become one record with repeat_count == 3, line_no == 2.
-    ...
-
-
-@todo
-def test_repeats_inside_a_protected_block_are_not_collapsed():
-    # TODO: build records with a repeated line inside a crash block; all copies are kept.
+    # TODO: through the whole stage: min_level="D": lines 2-4 become one KeptRecord with
+    #   record.line_no == 2, repeat_count == 3 and last_line_no == 4.
     ...
 
 
@@ -495,7 +573,7 @@ def test_eval_case_anr_block_ends_at_the_end_of_the_report(eval_records):
     # line 537 comes after 25 unrelated lines, a gap over FOLLOW_MAX_GAP, so it is outside.
     blocks = filters.find_blocks(eval_records, rules.BUILTIN_RULES)
     anr = only_block(blocks, "anr")
-    assert block_lines(eval_records, anr) == (479, 511)
+    assert (anr.first_line, anr.last_line) == (479, 511)
 
 
 @todo
