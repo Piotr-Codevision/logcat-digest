@@ -41,7 +41,7 @@ SAMPLE_LOG = """\
 #  6-9    crash block (always kept)
 # 10      unrelated info line
 # 11-13   ANR block, same pid/tid/tag
-# 14      other pid in the middle of the ANR block (`follow` skips over it, so it is inside)
+# 14      other pid in the middle of the ANR block (a gap of 1: `follow` skips it, so it is inside)
 # 15      last line of the ANR block
 # 16      noise after the blocks
 
@@ -314,16 +314,52 @@ def test_rule_matches_ignores_continuation_lines():
 # --- blocks -----------------------------------------------------------------------------
 
 
-@todo
+def block_lines(records, block):
+    """Helper: (first, last) line number of a block, both inclusive."""
+    return records[block.start].line_no, records[block.end - 1].line_no
+
+
 def test_crash_block_covers_the_whole_stack_trace(records):
-    # TODO: find_blocks gives one block for lines 6-9 (indices 5..9, end exclusive).
-    ...
+    # The built-in crash rule: `follow` keeps the three frame lines after the trigger
+    # (same pid/tid/tag) and stops there; nothing else in SAMPLE_LOG is from that thread.
+    blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
+
+    crash = [b for b in blocks if b.rule == "crash"]
+    assert len(crash) == 1
+    assert block_lines(records, crash[0]) == (6, 9)
+    assert crash[0].always_keep
 
 
 @todo
 def test_follow_attaches_same_thread_lines_across_other_pids(records):
-    # TODO: the ANR block spans lines 11-15: `follow` skips over the other-pid line 14, so it is
-    #   inside the block. Line 16 (other pid, no same-thread record after it) is not included.
+    # TODO: the ANR block spans lines 11-15: `follow` skips over the other-pid line 14 (a gap
+    #   of 1, within FOLLOW_MAX_GAP), so it is inside the block. Line 16 (other pid, no
+    #   same-thread record after it) is not included.
+    ...
+
+
+@todo
+def test_follow_stops_after_a_gap_longer_than_the_limit():
+    # TODO: build a log by hand: a trigger, then FOLLOW_MAX_GAP other-pid records and one
+    #   same-thread record (included: the gap is at the limit), then FOLLOW_MAX_GAP + 1
+    #   other-pid records and another same-thread record (not included: the gap is over the
+    #   limit). Use filters.FOLLOW_MAX_GAP, not the number 5, so the test follows the constant.
+    #   Set `after` large enough that only the gap limit can end the block.
+    ...
+
+
+@todo
+def test_rule_without_follow_ends_after_exactly_after_records(records):
+    # TODO: a rule on the crash trigger (line 6) with after=2 and follow=False gives lines
+    #   6-8: the window alone decides the end, whoever logged the lines.
+    ...
+
+
+@todo
+def test_eval_case_anr_block_ends_at_the_end_of_the_report():
+    # TODO: find_blocks on EVAL_CASE with the built-in rules: the anr block is lines 479-511
+    #   (33 records). Not 537: that same-thread "Killing ...: bg anr" line comes after 25
+    #   unrelated lines, a gap over FOLLOW_MAX_GAP.
     ...
 
 
@@ -416,6 +452,6 @@ EVAL_CASE = Path(__file__).parent.parent / "evals" / "cases" / "simulator_medium
 @todo
 def test_eval_case_anr_is_kept_whole_at_level_error():
     # TODO: acceptance criterion 6 on the emulator capture: parse EVAL_CASE (UTF-8), filter with
-    #   min_level="E" and a narrow tag; the whole `ANR in com.android.vending` block (33 lines)
-    #   is in the result, line numbers unchanged.
+    #   min_level="E" and a narrow tag; the whole `ANR in com.android.vending` block (lines
+    #   479-511, 33 lines) is in the result, line numbers unchanged.
     ...

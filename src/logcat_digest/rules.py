@@ -58,11 +58,13 @@ class Context:
     # follow=True: the block ends at the last record with the trigger's pid/tid/tag (stack
     # frames, ANR report lines) within the next `after` records. So `after` is a cap on
     # `follow`, not an addition to it: `follow` finds the real end, `after` stops a chatty
-    # thread from swallowing the log. Records from other pids/tids in between are skipped over,
-    # not a stop: losing part of a crash is worse than keeping a few noise lines. A Block is a
-    # contiguous range, so those in-between records end up inside it.
+    # thread from swallowing the log. Up to filters.FOLLOW_MAX_GAP records in a row from other
+    # pids/tids are skipped over (losing part of a crash is worse than keeping a few noise
+    # lines); one more ends the block, because the burst of the trigger's thread is over.
+    # A Block is a contiguous range, so skipped records end up inside it.
     # In the eval case every ANR report line is its own record with the trigger's pid/tid/tag
-    # (680/2659 ActivityManager), so `follow` alone cuts it.
+    # (680/2659 ActivityManager). Without the gap limit, `follow` would run on to line 537
+    # ("Killing ...: bg anr", same thread, after 25 unrelated lines) and keep 59 records.
     follow: bool = False
 
 
@@ -158,7 +160,8 @@ BUILTIN_RULES: tuple[Rule, ...] = (
         # dumping", has the same pid/tid, so `before` must stay 0.
         # tag and min_level stop an app line mentioning "ANR in" from opening a 60-line
         # always_keep block.
-        # `after` caps `follow` (see Context): 60 leaves headroom over the 33 lines.
+        # `after` caps `follow` (see Context): 60 leaves headroom over the 33 lines. The gap
+        # limit ends the block at line 511, before the unrelated lines up to line 537.
         context=Context(after=60, follow=True),
         always_keep=True,
     ),

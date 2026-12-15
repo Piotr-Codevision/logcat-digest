@@ -17,6 +17,10 @@ from datetime import datetime
 from logcat_digest.parser import LogRecord
 from logcat_digest.rules import LEVELS, Rule
 
+# `follow` skips at most this many records in a row from other threads (see rules.Context).
+# A starting value: tune it on emulator captures.
+FOLLOW_MAX_GAP = 5
+
 
 @dataclass(frozen=True)
 class FilterOptions:
@@ -109,14 +113,50 @@ def rule_matches(rule: Rule, record: LogRecord) -> bool:
     return min_level is None or level_at_least(record.level, min_level)
 
 
+def _same_thread(a: LogRecord, b: LogRecord) -> bool:
+    """True if both records come from the same pid, tid and tag."""
+    return (a.pid, a.tid, a.tag) == (b.pid, b.tid, b.tag)
+
+
+def _follow_end(records: list[LogRecord], trigger: int, window_end: int) -> int:
+    """End index (exclusive) of a `follow` block: just past the last record from the trigger's
+    thread before `window_end`. Up to FOLLOW_MAX_GAP records in a row from other threads are
+    skipped; one more ends the scan."""
+    end = trigger + 1
+    gap = 0
+    for index in range(trigger + 1, window_end):
+        if _same_thread(records[index], records[trigger]):
+            end = index + 1
+            gap = 0
+        else:
+            gap += 1
+            if gap > FOLLOW_MAX_GAP:
+                break
+    return end
+
+
 def find_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block]:
-    """Blocks for all rules of kind "match": trigger line plus context."""
-    # TODO: for each trigger record, build a Block from rule.context:
-    #   - `before` / `after` records around the trigger (clamp to the list bounds);
-    #   - if `follow`, `end` is just past the last record with the trigger's pid/tid/tag within
-    #     the next `after` records; other pids/tids in between are skipped (see rules.Context).
-    # TODO: copy rule.always_keep onto the Block.
-    raise NotImplementedError("TODO: find_blocks")
+    """Blocks for all rules of kind "match": trigger record plus context (see rules.Context).
+
+    `before`/`after` count records. With `follow`, the block ends at the last record from the
+    trigger's thread, capped by `after` and by the gap limit (FOLLOW_MAX_GAP).
+    The result is sorted by `start`, because records are the outer loop; merge_blocks relies
+    on that.
+    """
+    blocks: list[Block] = []
+
+    for index, record in enumerate(records):
+        for rule in rules:
+            if rule.kind != "match" or not rule_matches(rule, record):
+                continue
+
+            start = max(0, index - rule.context.before)
+            window_end = min(len(records), index + 1 + rule.context.after)
+            end = _follow_end(records, index, window_end) if rule.context.follow else window_end
+
+            blocks.append(Block(rule=rule.name, start=start, end=end, always_keep=rule.always_keep))
+
+    return blocks
 
 
 def find_repeat_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block]:

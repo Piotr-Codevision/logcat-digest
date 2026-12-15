@@ -152,9 +152,12 @@ Built-in rules, shipped in `rules.py`:
 7. Block end: without `follow`, a block ends exactly `after` records after the trigger. With
    `follow`, it ends at the last record with the trigger's `pid`/`tid`/`tag` within the next
    `after` records: `follow` finds the real end, and `after` is a cap that stops a chatty thread
-   from swallowing the log (not an addition to it). Records from other threads in between are
-   skipped over, not treated as the end, and stay inside the block, because a block is a
-   contiguous range. Losing part of a crash is worse than keeping a few noise lines.
+   from swallowing the log (not an addition to it). Up to a small number of records in a row
+   from other threads (the gap limit, a constant in `filters.py`, 5 to start with) are skipped
+   over and stay inside the block, because a block is a contiguous range; losing part of a
+   crash is worse than keeping a few noise lines. A longer gap ends the block: the burst of
+   the trigger's thread is over. Without it, the ANR in the first eval case ran on to an
+   unrelated line of the same thread 25 lines later (59 records instead of 33).
 
 ### Window mode
 
@@ -294,10 +297,10 @@ deliberately last and must not take time away from the MCP server.
   before adding any caching code.
 - Eval grading: which findings must be present (crash/ANR first, correct line numbers) and how
   much wording variation is tolerated.
-- Rule context: "N records before/after plus follow the same pid/tid/tag, capped by `after`"
-  (see "Behaviour", point 7) cuts the ANR in the first eval case cleanly. Still open: is it
-  enough for a crash trace and a tombstone, or does a block need an explicit end marker per
-  rule? Check on emulator captures; add a gap limit only if real logs show the need.
+- Rule context: "N records before/after plus follow the same pid/tid/tag, capped by `after`,
+  with a gap limit" (see "Behaviour", point 7) cuts the ANR in the first eval case cleanly.
+  Still open: is it enough for a crash trace and a tombstone, or does a block need an
+  explicit end marker per rule? Is 5 the right gap limit? Check on emulator captures.
 - Boot-loop rule: which log line reliably marks a system server start on AAOS and on a phone
   emulator, and what thresholds avoid false positives? Check on real emulator logs first.
 - Configuration format: JSON (no comments, but easy for other tools to write) or TOML (comments,
