@@ -3,7 +3,7 @@
 Short description of planned functionality, intended as input for backlog planning.
 Implementation is done by the owner; Claude is used for brainstorming, review and design alignment.
 
-_Last updated: 2026-12-14._
+_Last updated: 2026-12-15._
 
 ## Purpose
 
@@ -140,7 +140,11 @@ Built-in rules, shipped in `rules.py`:
 
 ### Behaviour
 
-1. Rules produce **blocks**: a trigger line plus its context. Overlapping blocks are merged.
+1. Rules produce **blocks**: a trigger line plus its context. Blocks may overlap and are not
+   merged: the filter turns them into sets of record indices (one set of protected records from
+   `always_keep` blocks, and for each record the rules that selected it), so a record inside
+   several blocks is kept once and lists every rule. Merged ranges ("lines 479-511") are a
+   matter for the report, and are built there when it needs them.
 2. Level, tag and time filters (`--level`, `--tag`, `--since`, `--until`) apply to everything
    **except** blocks from `always_keep` rules.
 3. Repeat collapsing runs after block selection and never collapses inside an `always_keep` block.

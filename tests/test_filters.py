@@ -382,12 +382,6 @@ def test_rule_without_follow_ends_after_exactly_after_records(records):
     assert block_lines(records, block) == (5, 11)
 
 
-@todo
-def test_overlapping_blocks_are_merged():
-    # TODO: two Block objects that overlap or touch become one; always_keep is kept.
-    ...
-
-
 # --- filter_records ---------------------------------------------------------------------
 
 
@@ -408,6 +402,15 @@ def test_crash_survives_a_narrow_tag_and_high_level_filter(records):
 def test_anr_block_is_kept_whole_even_with_level_error(records):
     # TODO: DESIGN.md acceptance criterion 6, on the sample log: with min_level="E", lines 11-15
     #   are all kept, including the D line 14 inside the block.
+    ...
+
+
+@todo
+def test_overlapping_blocks_keep_each_line_once(records):
+    # TODO: blocks are not merged; filter_records uses index sets. Add a rule on "PID: 400"
+    #   (line 7) with after=3, so its block (lines 7-10) overlaps the crash block (6-9). Run
+    #   with min_level="V" and BUILTIN_RULES + that rule: every line_no appears once, and the
+    #   KeptRecord of lines 7-9 has rules containing both "crash" and the new rule.
     ...
 
 

@@ -140,8 +140,8 @@ def find_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block
 
     `before`/`after` count records. With `follow`, the block ends at the last record from the
     trigger's thread, capped by `after` and by the gap limit (FOLLOW_MAX_GAP).
-    The result is sorted by `start`, because records are the outer loop; merge_blocks relies
-    on that.
+    Blocks may overlap and are not merged: filter_records turns them into sets of record
+    indices, so a record inside several blocks is still kept once (see DESIGN.md, "Behaviour").
     """
     blocks: list[Block] = []
 
@@ -167,13 +167,6 @@ def find_repeat_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> lis
     # TODO: logs can cross midnight and have no year; make sure the time arithmetic works for
     #   a log that crosses a day boundary.
     raise NotImplementedError("TODO: find_repeat_blocks")
-
-
-def merge_blocks(blocks: list[Block]) -> list[Block]:
-    """Merge overlapping or adjacent blocks into one, sorted by position."""
-    # TODO: when merging, the result is always_keep if any merged block is. The rule name of
-    #   a merged block: keep the first, or a tuple of names? Stats need every rule's hits.
-    raise NotImplementedError("TODO: merge_blocks")
 
 
 def apply_basic_filters(
@@ -206,12 +199,17 @@ def filter_records(
 
     Order (see DESIGN.md, "Behaviour"):
     """
-    # TODO: 1. blocks = find_blocks(...) + find_repeat_blocks(...), then merge_blocks(...).
-    # TODO: 2. protected = indices of records inside always_keep blocks.
+    # TODO: 1. blocks = find_blocks(...) + find_repeat_blocks(...). Blocks are not merged:
+    #          steps 2 and 5 work on index sets, where overlapping blocks need no extra care.
+    # TODO: 2. from the blocks, build two lookups over record indices:
+    #          - protected: set of indices inside always_keep blocks;
+    #          - selected_by: index -> names of the rules whose blocks contain it
+    #            (for KeptRecord.rules; a record in two blocks gets both names).
     # TODO: 3. apply the basic filters; protected records bypass them. In window mode, apply only
     #          the time window and the level filter, then keep everything that is left.
     # TODO: 4. collapse_repeats, never inside protected blocks.
     # TODO: 5. fill FilterStats: lines_before = len(records) (count continuation lines too?
-    #          decide), lines_after, and rule_hits for EVERY rule, zero included.
+    #          decide), lines_after, and rule_hits for EVERY rule, zero included. One block is
+    #          one hit; count from the blocks, not from the kept records.
     # TODO: 6. the output must keep the original order and original line numbers.
     raise NotImplementedError("TODO: filter_records")
