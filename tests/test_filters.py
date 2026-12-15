@@ -52,6 +52,18 @@ def records():
     return parse_lines(SAMPLE_LOG.splitlines(keepends=True), year=2024)
 
 
+def block_lines(records, block):
+    """Helper: (first, last) line number of a block, both inclusive."""
+    return records[block.start].line_no, records[block.end - 1].line_no
+
+
+def only_block(blocks, rule_name):
+    """Helper: the single block of `rule_name`; fails if there is not exactly one."""
+    found = [b for b in blocks if b.rule == rule_name]
+    assert len(found) == 1, f"expected one {rule_name!r} block, got {len(found)}"
+    return found[0]
+
+
 def matching_lines(records, rule):
     """Helper: line numbers of the records that `rule` matches."""
     return {r.line_no for r in records if filters.rule_matches(rule, r)}
@@ -314,53 +326,60 @@ def test_rule_matches_ignores_continuation_lines():
 # --- blocks -----------------------------------------------------------------------------
 
 
-def block_lines(records, block):
-    """Helper: (first, last) line number of a block, both inclusive."""
-    return records[block.start].line_no, records[block.end - 1].line_no
-
-
 def test_crash_block_covers_the_whole_stack_trace(records):
     # The built-in crash rule: `follow` keeps the three frame lines after the trigger
     # (same pid/tid/tag) and stops there; nothing else in SAMPLE_LOG is from that thread.
     blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
-
-    crash = [b for b in blocks if b.rule == "crash"]
-    assert len(crash) == 1
-    assert block_lines(records, crash[0]) == (6, 9)
-    assert crash[0].always_keep
+    crash = only_block(blocks, "crash")
+    assert block_lines(records, crash) == (6, 9)
+    assert crash.always_keep
 
 
-@todo
 def test_follow_attaches_same_thread_lines_across_other_pids(records):
-    # TODO: the ANR block spans lines 11-15: `follow` skips over the other-pid line 14 (a gap
-    #   of 1, within FOLLOW_MAX_GAP), so it is inside the block. Line 16 (other pid, no
-    #   same-thread record after it) is not included.
-    ...
+    # `follow` skips the other-pid line 14 (a gap of 1, within FOLLOW_MAX_GAP), so it is
+    # inside the block. Line 16 comes after the last same-thread record, so it is not.
+    blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
+    anr = only_block(blocks, "anr")
+    assert block_lines(records, anr) == (11, 15)
 
 
-@todo
 def test_follow_stops_after_a_gap_longer_than_the_limit():
-    # TODO: build a log by hand: a trigger, then FOLLOW_MAX_GAP other-pid records and one
-    #   same-thread record (included: the gap is at the limit), then FOLLOW_MAX_GAP + 1
-    #   other-pid records and another same-thread record (not included: the gap is over the
-    #   limit). Use filters.FOLLOW_MAX_GAP, not the number 5, so the test follows the constant.
-    #   Set `after` large enough that only the gap limit can end the block.
-    ...
+    # The line after a gap of exactly FOLLOW_MAX_GAP (line gap + 2) is inside the block; the
+    # line after a gap of FOLLOW_MAX_GAP + 1 is not. `after` is large so only the gap ends it.
+    gap = filters.FOLLOW_MAX_GAP
+    same = "12-04 10:00:00.000   100   100 E Trig: {}\n"
+    other = "12-04 10:00:00.000   200   200 I Other: noise\n"
+    log = (
+        [same.format("START")]
+        + [other] * gap
+        + [same.format("after a gap at the limit")]
+        + [other] * (gap + 1)
+        + [same.format("after a gap over the limit")]
+    )
+    records = parse_lines(log, year=2024)
+    rule = rules.Rule(
+        name="my-rule",
+        match=rules.Match(message="START"),
+        context=rules.Context(after=100, follow=True),
+    )
+
+    blocks = filters.find_blocks(records, (rule,))
+    block = only_block(blocks, "my-rule")
+    assert block_lines(records, block) == (1, gap + 2)
 
 
-@todo
 def test_rule_without_follow_ends_after_exactly_after_records(records):
-    # TODO: a rule on the crash trigger (line 6) with after=2 and follow=False gives lines
-    #   6-8: the window alone decides the end, whoever logged the lines.
-    ...
+    # Without `follow` the window alone sets the block, whoever logged the lines. Trigger on
+    # line 6: before=1 starts it at line 5, after=5 ends it at line 11. Lines 10 and 11 are
+    # from other threads; with `follow` the block would end at line 9.
+    rule = rules.Rule(
+        name="my-rule",
+        match=rules.Match(message="FATAL EXCEPTION"),
+        context=rules.Context(before=1, after=5),
+    )
 
-
-@todo
-def test_eval_case_anr_block_ends_at_the_end_of_the_report():
-    # TODO: find_blocks on EVAL_CASE with the built-in rules: the anr block is lines 479-511
-    #   (33 records). Not 537: that same-thread "Killing ...: bg anr" line comes after 25
-    #   unrelated lines, a gap over FOLLOW_MAX_GAP.
-    ...
+    block = only_block(filters.find_blocks(records, (rule,)), "my-rule")
+    assert block_lines(records, block) == (5, 11)
 
 
 @todo
@@ -449,9 +468,27 @@ def test_empty_input_gives_empty_result():
 EVAL_CASE = Path(__file__).parent.parent / "evals" / "cases" / "simulator_medium_phone_api_37.txt"
 
 
+@pytest.fixture(scope="module")
+def eval_records():
+    # A fixed year: the capture has none, and the result must not depend on today's date.
+    lines = EVAL_CASE.read_text(encoding="utf-8").splitlines(keepends=True)
+    return parse_lines(lines, year=2026)
+
+
+def test_eval_case_anr_block_ends_at_the_end_of_the_report(eval_records):
+    # The ANR report is lines 479-511 (33 records). The same-thread "Killing ...: bg anr"
+    # line 537 comes after 25 unrelated lines, a gap over FOLLOW_MAX_GAP, so it is outside.
+    blocks = filters.find_blocks(eval_records, rules.BUILTIN_RULES)
+    anr = only_block(blocks, "anr")
+    assert block_lines(eval_records, anr) == (479, 511)
+
+
 @todo
-def test_eval_case_anr_is_kept_whole_at_level_error():
-    # TODO: acceptance criterion 6 on the emulator capture: parse EVAL_CASE (UTF-8), filter with
-    #   min_level="E" and a narrow tag; the whole `ANR in com.android.vending` block (lines
-    #   479-511, 33 lines) is in the result, line numbers unchanged.
-    ...
+def test_eval_case_anr_is_kept_whole_at_level_error(eval_records):
+    # Acceptance criterion 6: level E and a tag filter that excludes ActivityManager would drop
+    # most of the ANR report; the built-in `anr` rule (always_keep) must keep all of it, lines
+    # 479-511, with their original line numbers.
+    result = run_filter(eval_records, min_level="E", tags=("AndroidRuntime",))
+
+    kept = {k.record.line_no for k in result.records}
+    assert set(range(479, 512)) <= kept
