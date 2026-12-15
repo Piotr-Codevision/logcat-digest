@@ -128,7 +128,7 @@ A `Rule` is a small immutable dataclass:
 | `match` | What selects the trigger line: optional `tag` (exact or regex), optional `message` (substring or regex), optional minimum `level`. At least one of tag/message is required. |
 | `context` | Records (not raw lines) to keep `before` and `after` the trigger, and whether to follow the same `pid`/`tid`/`tag` after it (`follow`), so stack-trace frames and report lines stay attached. A record's continuation lines always stay with it. See "Behaviour", point 7. |
 | `min_count`, `within` | Only for `repeat`: the rule fires when the trigger occurs at least `min_count` times within the `within` time span (e.g. 3 times in 10 minutes). |
-| `always_keep` | The matched block is kept whole regardless of level, tag and time filters. True for the built-in crash, ANR and tombstone rules. |
+| `always_keep` | The matched block is kept whole regardless of level, tag and time filters, and repeats inside it are never collapsed. Without it, a block still bypasses level and tag but stays inside the time window (see "Behaviour", point 2). True for the built-in crash, ANR and tombstone rules. |
 
 Built-in rules, shipped in `rules.py`:
 
@@ -145,8 +145,15 @@ Built-in rules, shipped in `rules.py`:
    `always_keep` blocks, and for each record the rules that selected it), so a record inside
    several blocks is kept once and lists every rule. Merged ranges ("lines 479-511") are a
    matter for the report, and are built there when it needs them.
-2. Level, tag and time filters (`--level`, `--tag`, `--since`, `--until`) apply to everything
-   **except** blocks from `always_keep` rules.
+2. Level, tag and time filters (`--level`, `--tag`, `--since`, `--until`) apply to records
+   outside blocks. A rule means "I want these lines", so the records of **every** block bypass
+   the level and tag filters; otherwise a rule's context (mostly `I`/`D` lines) would be
+   dropped at the default level `W`, and a rule could fire without showing anything. The time
+   window still applies to them. Blocks of `always_keep` rules bypass the time window too: a
+   crash is never lost.
+   The time window is half-open: `since <= time < until`, like `range()`. Consecutive windows
+   (10:00–10:30, 10:30–11:00) then neither overlap nor leave a hole. If `--until 10:30` should
+   mean "to the end of 10:30", the CLI passes 10:31 to the filter; the filter stays simple.
 3. Repeat collapsing runs after block selection and never collapses inside an `always_keep` block.
 4. Every kept line keeps its original line number. The stats report, per rule, how many times it
    fired and how many lines it contributed.

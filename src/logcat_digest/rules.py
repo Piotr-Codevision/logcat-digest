@@ -80,7 +80,8 @@ class Rule:
     match: Match
     kind: RuleKind = "match"
     context: Context = field(default_factory=Context)
-    # Block is kept whole regardless of level / tag / time filters.
+    # Every block bypasses the level and tag filters. always_keep also bypasses the time window
+    # and protects the block from repeat collapsing (see DESIGN.md, "Behaviour", point 2).
     always_keep: bool = False
     # Only for kind == "repeat": fires when the trigger occurs at least `min_count` times
     # within `within`.

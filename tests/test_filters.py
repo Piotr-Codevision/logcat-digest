@@ -434,8 +434,20 @@ def test_repeats_inside_a_protected_block_are_not_collapsed():
 
 @todo
 def test_since_and_until_select_a_time_window(records):
-    # TODO: min_level="V", since=10:00:04, until=10:00:06: lines 5-10 if `until` is inclusive,
-    #   5-9 if not (decide). min_level="V" is needed: the default "W" would also drop line 10.
+    # TODO: min_level="V", since=10:00:04, until=10:00:06: lines 5-9 from the window (`until`
+    #   is exclusive, so line 10 at 10:00:06 is out), plus the always_keep ANR block 11-15,
+    #   which is outside the window but kept anyway. min_level="V" so the level filter does not
+    #   hide which lines the window selected.
+    ...
+
+
+@todo
+def test_rule_block_bypasses_level_and_tag_but_not_the_time_window(records):
+    # TODO: a rule without always_keep on "disconnected" (line 5) with before=3: block 2-5.
+    #   (a) Default level "W" and tags=("Nothing",): lines 2-5 are kept. The D lines 2-4 of tag
+    #   "Noise" pass only because every block bypasses level and tag.
+    #   (b) Add since=10:00:03, until=10:00:05: only lines 4-5 of the block are left (2-3 are
+    #   before the window). The always_keep blocks 6-9 and 11-15 stay, outside the window.
     ...
 
 

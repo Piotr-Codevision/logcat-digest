@@ -26,9 +26,10 @@ FOLLOW_MAX_GAP = 5
 class FilterOptions:
     min_level: str = "W"
     tags: tuple[str, ...] = ()
+    # The time window is half-open: since <= timestamp < until (like range()); None = no bound.
     # TODO: `since`/`until` are datetimes built by the caller. threadtime has no year, so the
     #   year comes from the same value that was given to parse_lines(); document that here once
-    #   you know how cli.py passes it. Decide whether `until` is inclusive.
+    #   you know how cli.py passes it.
     since: datetime | None = None
     until: datetime | None = None
     # TODO: decide how window mode is switched on (flag, or implied by since/until with no rule
@@ -172,11 +173,14 @@ def find_repeat_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> lis
 def apply_basic_filters(
     records: list[LogRecord], options: FilterOptions, keep: set[int]
 ) -> list[LogRecord]:
-    """Level, tag and time filters. Records whose index is in `keep` bypass them."""
-    # TODO: min_level, tags (exact match; empty tuple = all), since/until.
-    # TODO: open decision: do blocks of rules that are NOT always_keep also bypass the level
-    #   filter, or only add their lines when they pass it? DESIGN.md says matching is a union;
-    #   write down what you chose in the docstring.
+    """Level, tag and time filters. Records whose index is in `keep` bypass all of them.
+
+    `keep` is built by filter_records: always_keep blocks, plus the other blocks' records that
+    are inside the time window (see DESIGN.md, "Behaviour", point 2).
+    """
+    # TODO: min_level, tags (exact match; empty tuple = all), since/until (half-open, see
+    #   FilterOptions). Put the time check in a small helper, e.g. _in_time_window(record,
+    #   options): filter_records needs it too, to build `keep`.
     raise NotImplementedError("TODO: apply_basic_filters")
 
 
@@ -205,8 +209,10 @@ def filter_records(
     #          - protected: set of indices inside always_keep blocks;
     #          - selected_by: index -> names of the rules whose blocks contain it
     #            (for KeptRecord.rules; a record in two blocks gets both names).
-    # TODO: 3. apply the basic filters; protected records bypass them. In window mode, apply only
-    #          the time window and the level filter, then keep everything that is left.
+    # TODO: 3. keep = protected | {i in selected_by whose record is inside the time window}:
+    #          every block bypasses level and tag, only always_keep bypasses the time window.
+    #          Apply the basic filters with that `keep`. In window mode, apply only the time
+    #          window and the level filter, then keep everything that is left.
     # TODO: 4. collapse_repeats, never inside protected blocks.
     # TODO: 5. fill FilterStats: lines_before = len(records) (count continuation lines too?
     #          decide), lines_after, and rule_hits for EVERY rule, zero included. One block is
