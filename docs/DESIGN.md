@@ -58,6 +58,8 @@ In scope for the first version:
 Planned right after the first version (see milestones), not part of it:
 
 - Loading extra rules and filter settings from a configuration file (`--config`).
+- Keyword redaction: user-given vendor, product and customer names replaced by aliases (see
+  "Redaction", "Keyword redaction").
 
 Out of scope for now:
 
@@ -248,8 +250,10 @@ values that must NOT be masked.
      (6 hex pairs, `:` or `-`), IMEI (exactly 15 digits);
    - values with a clear label: the value after `password`, `passwd`, `token`, `secret`,
      `api_key`/`apikey`, `auth`, `bearer`, `serial`, `imei`, `android_id`, `ssid` (case-insensitive;
-     `=`, `:` or a space). The key stays readable: `password=<SECRET_1>`. Quoted values are masked
-     inside the quotes.
+     `=`, `:` or a space). Keys are whole words (`auth` does not match `author`). The key stays
+     readable: `password=<SECRET_1>`. Quoted values are masked inside the quotes.
+   - Known false positive, accepted: a four-part version such as `1.2.3.4` is a valid IPv4
+     address and is masked.
    - Not masked: bare hex or random-looking strings (stack-trace addresses, build hashes), phone
      numbers. See the open questions.
 3. **Placeholders:** `<KIND_N>` with KIND one of `SECRET`, `EMAIL`, `MAC`, `IPV6`, `IPV4`, `IMEI`.
@@ -272,6 +276,38 @@ values that must NOT be masked.
    `android::hardware`, 16-digit ids, `999.1.1.1`). Acceptance criterion 5 is checked in two
    halves: no fixture value in the redacted records (milestone 3), and none in the API payload
    (milestone 5).
+
+### Keyword redaction (planned, after the first version)
+
+Proposed 2026-12-16, not part of the MVP. Logs from real projects name vendors, products and
+customers in tags, messages, package names and paths (`vehicle-hal-<vendor>`,
+`com.android.<vendor>.calendar`). No pattern can know these names; only the user can. The user
+gives keywords, grouped under an alias, and every match becomes that alias.
+
+- **Data, not code:** `Redactor` takes the keywords as plain data, so it stays pure and the MCP
+  server can pass its own list:
+  `Keyword(alias="VENDOR_1", words=("acme", "acmecorp"), substring=False)`. Validated like
+  `Rule`: alias not empty and not containing one of its words; no word in two groups.
+- **Several words, one alias:** one vendor appears under several names; grouping them shows the
+  model one vendor. The alias is written like the other placeholders: `<VENDOR_1>`.
+- **Matching:** case-insensitive; by default a keyword must not have a letter or digit right
+  before or after it (`vehicle-hal-acme`, `com.acme.x` match, `acmedia` does not). Per group,
+  `substring: true` also matches inside CamelCase names (`AcmeCalendarService`); opt-in because
+  it is riskier. Possibly a warning for keywords shorter than 3-4 characters.
+- **Also the tag:** an exception to point 1. Keywords run on the tag, the message and the
+  continuation text; the pattern kinds still run on message and continuation only.
+- **Runs last:** `SECRET → EMAIL → MAC → IPV6 → IPV4 → IMEI → KEYWORD`. If keywords ran first,
+  `john@acme.com` would become `john@<VENDOR_1>.com`, the e-mail pattern would no longer match,
+  and `john` would leak. Run last, the whole address is already `<EMAIL_1>`.
+- **The list is itself sensitive:** it names the vendors. It never lives in this repository: a
+  config file outside it (e.g. `~/.config/logcat-digest/config.json`, or `--config`) or
+  `--redact-keyword word=ALIAS` (repeatable). Tests, fixtures and docs use made-up names only
+  (`acme`). Fail closed: a configured list that cannot be read or is invalid stops the run; the
+  log is never sent without it.
+- **Steps:** `Keyword` and the `KEYWORD` kind in `redact.py`; `--redact-keyword` in the CLI,
+  with hits shown by `--dry-run` and `--show-redacted`; the `"redact"` section of the
+  configuration file (milestone 8):
+  `{"redact": {"keywords": [{"alias": "VENDOR_1", "words": ["acme", "acmecorp"]}]}}`.
 
 ## Non-functional requirements
 
@@ -312,6 +348,7 @@ Because another project will import the local modules:
 | 6 | **Report** (Markdown and JSON). | Planned |
 | 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
+| 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
 
 Order changed from the first draft: redaction now comes before the dry run, because a dry run that
@@ -333,7 +370,7 @@ deliberately last and must not take time away from the MCP server.
 - **2026-12-18:** CLI wiring and `--dry-run`, the API call, `--json`, `--max-tokens-in`, first
   `make eval` run with the result saved. If time runs out, the API part and evals move to the
   following week; the local modules are not delayed for them.
-- **After that:** the configuration file (milestone 8).
+- **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)
 
@@ -366,6 +403,10 @@ deliberately last and must not take time away from the MCP server.
   never change (see "Rule-based filtering" and "Redaction").
 - Redaction after version 1: URL query values, file paths with user names, phone numbers, bare
   serials without a label. Each needs look-alike tests before it is added (see "Redaction").
+- Keyword redaction (planned, see "Keyword redaction"): a built-in `DEVICE` kind for build
+  fingerprints (`brand/product/device:14/...`) and `ro.product.*` values, which reveal the
+  vendor without naming it? A warning for short keywords? An opt-in, local-only `--unmask`
+  that puts the original names back into the report for the user's own reading?
 - Parser, still undecided: what happens to lines before the first record (separate list, or a
   record without a level); how to treat a date that does not exist in the assumed year (`02-29`).
 - Is the system prompt long enough for prompt caching to apply on the cheapest model? Measure
