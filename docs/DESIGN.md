@@ -3,7 +3,7 @@
 Short description of planned functionality, intended as input for backlog planning.
 Implementation is done by the owner; Claude is used for brainstorming, review and design alignment.
 
-_Last updated: 2026-12-15._
+_Last updated: 2026-12-16._
 
 ## Purpose
 
@@ -101,9 +101,10 @@ what would be sent, and never calls the API.
   `--max-tokens-in` (default 20 000), `--model`, `--json`, `--dry-run`, `--show-redacted`,
   `--version`. Planned with the configuration file: `--config PATH`.
 - Time arguments use the log's own format (`MM-DD HH:MM:SS`); there is no year in `threadtime`.
-- Mode: by default the built-in rules select what is sent. With a time window and no rule hits
-  wanted (or `--window`, name to be decided) the whole window is sent after level filtering and
-  repeat collapsing. Both modes go through redaction and the token budget.
+- Mode: by default, everything that passes `--level`, `--tag` and the time window is sent, plus
+  the blocks the rules select (see "Behaviour", point 2). Window mode (`--window`, name to be
+  decided) is a preset of the same filter: a time window, no tag filter. Both modes go through
+  redaction and the token budget.
 - Before any API call: lines before/after filtering and the token estimate are shown.
 - Estimate above `--max-tokens-in`: stop and ask (interactive) or fail (non-interactive), never send silently.
 - Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget exceeded.
@@ -168,8 +169,12 @@ Built-in rules, shipped in `rules.py`:
    eval case (12 instead of 16).
    The collapsed record keeps the first record, a count, and the last line number ("lines 2-4,
    ×3"). It never collapses inside an `always_keep` block; a protected record ends a run.
-4. Every kept line keeps its original line number. The stats report, per rule, how many times it
-   fired and how many lines it contributed.
+4. Every kept line keeps its original line number. The stats count physical lines (a record
+   plus its continuation lines), as the user sees them in the file: lines before and after
+   filtering, where a collapsed record counts its own lines once. Per rule, every rule
+   included: how many times it fired (one block = one hit, also when the time window later
+   drops the block's lines) and how many lines it contributed to the result. A record's rule
+   labels list each rule once, sorted by name.
 5. The built-in critical rules are on by default. Turning one off is explicit and visible in the
    output header, so a digest cannot silently miss crashes.
 6. Rule order does not matter: matching is a union, not a first-match-wins chain.
@@ -186,7 +191,8 @@ Built-in rules, shipped in `rules.py`:
 ### Window mode
 
 For "summarize 10:00–10:30" without a suspected phrase: apply `--since`/`--until` and `--level`,
-collapse repeats, then send everything that is left. Built-in rules still mark their blocks
+collapse repeats, then send everything that is left. The filter has no separate mode for this:
+with no tag filter, the normal filter already does it, so window mode is a CLI preset. Built-in rules still mark their blocks
 (`always_keep`), so a crash in the window is never lost. This mode has no upper bound on size, so
 the token budget is the safeguard: above `--max-tokens-in` the run stops and says how many tokens
 the window needs and which options (narrower window, higher level, a tag) would reduce it. It
@@ -329,5 +335,6 @@ deliberately last and must not take time away from the MCP server.
   emulator, and what thresholds avoid false positives? Check on real emulator logs first.
 - Configuration format: JSON (no comments, but easy for other tools to write) or TOML (comments,
   in the standard library since Python 3.11)? Decide before milestone 8; the data model is the same.
-- Window mode trigger: separate flag, or implied by `--since`/`--until` without any rule hit?
+- Window mode trigger (a CLI preset, see "Window mode"): separate flag, or implied by
+  `--since`/`--until` without a tag filter? Its own default level?
 - Substring vs regex in `match`: is plain substring plus an explicit `regex: true` enough?

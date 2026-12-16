@@ -11,7 +11,7 @@ reused by another project. Reading files, parsing CLI arguments and printing bel
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from logcat_digest.parser import LogRecord
@@ -32,9 +32,8 @@ class FilterOptions:
     #   you know how cli.py passes it.
     since: datetime | None = None
     until: datetime | None = None
-    # TODO: decide how window mode is switched on (flag, or implied by since/until with no rule
-    #   hits wanted); see DESIGN.md, open questions.
-    window_mode: bool = False
+    # There is no window-mode switch here: window mode is a CLI preset (a time window, no tags),
+    # see DESIGN.md, "Window mode".
 
 
 @dataclass(frozen=True)
@@ -73,11 +72,15 @@ class Block:
 
 @dataclass
 class FilterStats:
+    # Physical lines (a record plus its continuation lines), as the user sees them in the file.
+    # lines_after counts what is sent: a collapsed record counts its own lines once.
     lines_before: int = 0
     lines_after: int = 0
-    # Hits per rule name, including rules that never fired (0), so a broken rule is visible.
+    # Per rule name, every rule included (0 if it never fired), so a broken rule is visible.
+    # rule_hits: blocks found, also those later dropped by the time window ("fired").
+    # rule_lines: physical lines of the kept records the rule selected ("contributed").
     rule_hits: dict[str, int] = field(default_factory=dict)
-    # TODO: also lines contributed per rule, if the report needs it.
+    rule_lines: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -130,9 +133,11 @@ def _same_thread(a: LogRecord, b: LogRecord) -> bool:
 
 
 def _follow_end(records: list[LogRecord], trigger: int, window_end: int) -> int:
-    """End index (exclusive) of a `follow` block: just past the last record from the trigger's
-    thread before `window_end`. Up to FOLLOW_MAX_GAP records in a row from other threads are
-    skipped; one more ends the scan."""
+    """End index (exclusive) of a `follow` block.
+
+    Just past the last record from the trigger's thread before `window_end`. Up to
+    FOLLOW_MAX_GAP records in a row from other threads are skipped; one more ends the scan.
+    """
     end = trigger + 1
     gap = 0
     for index in range(trigger + 1, window_end):
@@ -225,6 +230,23 @@ def apply_basic_filters(
     return filtered_records
 
 
+def _collapse_key(kept_record: KeptRecord) -> tuple:
+    """What must be equal for two records to collapse (see collapse_repeats).
+
+    Everything but the timestamp, the tid and the line numbers. Continuation lines are
+    (line_no, text) pairs, so only their text is taken.
+    """
+    record = kept_record.record
+    return (
+        record.pid,
+        record.tag,
+        record.level,
+        record.message,
+        tuple(text for _, text in record.continuation),
+        kept_record.rules,
+    )
+
+
 def collapse_repeats(kept: list[KeptRecord], protected: set[int]) -> list[KeptRecord]:
     """Collapse consecutive identical records into one with a counter.
 
@@ -236,13 +258,25 @@ def collapse_repeats(kept: list[KeptRecord], protected: set[int]) -> list[KeptRe
     `protected` (always_keep blocks) are never collapsed and end a run. See DESIGN.md,
     "Behaviour", point 3.
     """
-    # TODO: compare continuation lines by their text only: they are (line_no, text) pairs and
-    #   the line numbers always differ. A small helper that builds the comparison key keeps
-    #   the loop short.
-    # TODO: the result keeps the FIRST record of a run, with repeat_count = run length and
-    #   last_line_no = line number of the last record of the run (None when not collapsed).
     # TODO: exact duplicates only; masking numbers/hex is an open question in DESIGN.md.
-    raise NotImplementedError("TODO: collapse_repeats")
+    collapsed: list[KeptRecord] = []
+
+    for item in kept:
+        # collapsed[-1] is the first record of the current run: join it, or start a new run.
+        if (
+            collapsed
+            and collapsed[-1].record.line_no not in protected
+            and item.record.line_no not in protected
+            and _collapse_key(collapsed[-1]) == _collapse_key(item)
+        ):
+            last = collapsed[-1]
+            collapsed[-1] = replace(
+                last, repeat_count=last.repeat_count + 1, last_line_no=item.record.line_no
+            )
+        else:
+            collapsed.append(item)
+
+    return collapsed
 
 
 def filter_records(
@@ -250,27 +284,28 @@ def filter_records(
     rules: tuple[Rule, ...],
     options: FilterOptions,
 ) -> FilterResult:
-    """Run the whole local filtering stage.
-
-    Order (see DESIGN.md, "Behaviour"):
-    """
-    # TODO: 1. blocks = find_blocks(...) + find_repeat_blocks(...). Blocks are not merged:
-    #          steps 2 and 3 work on sets of line numbers, where overlaps need no extra care.
+    """Run the whole local filtering stage (see DESIGN.md, "Behaviour")."""
+    # TODO: 1. blocks = find_blocks(...), plus find_repeat_blocks(...) only if a rule has
+    #          kind "repeat": until it is implemented, such a rule fails loudly instead of
+    #          being ignored. Blocks are not merged: steps 2 and 3 work on sets of line
+    #          numbers, where overlaps need no extra care.
     # TODO: 2. from the blocks, build two lookups keyed by line number. Do not test every record
     #          against every block (records x blocks steps: slow with a rule that fires often).
     #          Build position = {r.line_no: i for i, r in enumerate(records)} once; a block's
     #          records are then records[position[b.first_line] : position[b.last_line] + 1].
     #          - protected: set of line numbers inside always_keep blocks;
-    #          - selected_by: line number -> names of the rules whose blocks contain it
-    #            (for KeptRecord.rules; a record in two blocks gets both names).
+    #          - selected_by: line number -> set of names of the rules whose blocks contain it.
+    #            A set, because two blocks of one rule can overlap; stored in KeptRecord.rules
+    #            as tuple(sorted(names)), so equal sets give equal tuples (collapse key).
     # TODO: 3. keep = protected | {line numbers in selected_by whose record is inside the time
     #          window}: every block bypasses level and tag, only always_keep bypasses the time
-    #          window. Apply the basic filters with that `keep`. In window mode, apply only the
-    #          time window and the level filter, then keep everything that is left.
+    #          window. Apply the basic filters with that `keep`.
     # TODO: 4. wrap each filtered record: KeptRecord(record, rules=selected_by.get(...)), then
     #          collapse_repeats(kept, protected).
-    # TODO: 5. fill FilterStats: lines_before = len(records) (count continuation lines too?
-    #          decide), lines_after, and rule_hits for EVERY rule, zero included. One block is
-    #          one hit; count from the blocks, not from the kept records.
+    # TODO: 5. fill FilterStats (see its comments), with a small helper
+    #          _line_count(record) = 1 + len(record.continuation):
+    #          - lines_before: sum over all input records; lines_after: over the kept ones;
+    #          - rule_hits: one block = one hit, counted from all blocks; every rule, 0 included;
+    #          - rule_lines: for each kept record, add its line count to each of its rules.
     # TODO: 6. the output must keep the original order and original line numbers.
     raise NotImplementedError("TODO: filter_records")

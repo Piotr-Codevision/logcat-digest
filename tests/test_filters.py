@@ -544,10 +544,20 @@ def test_anr_block_is_kept_whole_even_with_level_error(records):
 
 @todo
 def test_overlapping_blocks_keep_each_line_once(records):
-    # TODO: blocks are not merged; filter_records uses index sets. Add a rule on "PID: 400"
-    #   (line 7) with after=3, so its block (lines 7-10) overlaps the crash block (6-9). Run
-    #   with min_level="V" and BUILTIN_RULES + that rule: every line_no appears once, and the
-    #   KeptRecord of lines 7-9 has rules containing both "crash" and the new rule.
+    # TODO: blocks are not merged; filter_records uses sets of line numbers. Add a rule on
+    #   "PID: 400" (line 7) with after=3, so its block (lines 7-10) overlaps the crash block
+    #   (6-9). Run with min_level="V" and BUILTIN_RULES + that rule: every line_no appears once,
+    #   and the KeptRecord of lines 7-9 has rules == ("crash", "my-rule"), sorted by name.
+    ...
+
+
+@todo
+def test_rule_labels_list_each_rule_once(records):
+    # TODO: a rule on "heartbeat" with after=1, min_level="V": lines 2, 3 and 4 each trigger,
+    #   so blocks 2-3, 3-4 and 4-5 overlap, and lines 3 and 4 are each in two blocks of the
+    #   same rule. Expect lines 2-4 as one KeptRecord with repeat_count == 3 and
+    #   rules == ("my-rule",). Without a set per line, line 2 would get ("my-rule",) and
+    #   lines 3-4 ("my-rule", "my-rule"): different labels, so they would not even collapse.
     ...
 
 
@@ -585,28 +595,35 @@ def test_rule_block_bypasses_level_and_tag_but_not_the_time_window(records):
 
 @todo
 def test_stats_report_every_rule_including_zero_hits(records):
-    # TODO: acceptance criterion 8: result.stats.rule_hits has all builtin rule names; a rule
-    #   that did not fire (e.g. a user rule for "Bluetooth") has the value 0.
+    # TODO: acceptance criterion 8: BUILTIN_RULES plus a user rule for "Bluetooth":
+    #   rule_hits == {"crash": 1, "anr": 1, "my-rule": 0} (plus any later built-in rule
+    #   with 0), and rule_lines has the same keys: {"crash": 4, "anr": 5, "my-rule": 0}.
+    ...
+
+
+@todo
+def test_stats_count_a_hit_even_when_the_window_drops_its_lines(records):
+    # TODO: a rule without always_keep on "disconnected" (line 5, 10:00:04), since=at(6): the
+    #   rule fired, so rule_hits["my-rule"] == 1, but its block is before the window, so
+    #   rule_lines["my-rule"] == 0. That is how a user sees "fired, but out of the window".
     ...
 
 
 @todo
 def test_stats_count_lines_before_and_after(records):
-    # TODO: lines_before == number of input lines you decided to count; lines_after matches
-    #   len(result.records) when nothing was collapsed.
-    ...
-
-
-@todo
-def test_window_mode_still_keeps_critical_blocks(records):
-    # TODO: window_mode=True with a window that contains the crash: lines 6-9 are in the result,
-    #   plus the other lines of the window that pass the level filter.
+    # TODO: stats count physical lines (a record plus its continuation lines).
+    #   (a) A hand-built log: a crash record "E AndroidRuntime: FATAL EXCEPTION: main" with two
+    #   continuation lines ("\tat A", "\tat B"), then one "D Noise: x" record. lines_before
+    #   == 4 (2 records). Default level W drops the D record: lines_after == 3.
+    #   (b) SAMPLE_LOG with min_level="V": lines_before == 16; lines 2-4 collapse into one
+    #   record of one line, so lines_after == 14: a collapsed record counts once.
     ...
 
 
 @todo
 def test_empty_input_gives_empty_result():
-    # TODO: filter_records([], BUILTIN_RULES, FilterOptions()) has no records and zero stats.
+    # TODO: filter_records([], BUILTIN_RULES, FilterOptions()): no records, lines_before ==
+    #   lines_after == 0, and rule_hits / rule_lines still list every built-in rule with 0.
     ...
 
 
