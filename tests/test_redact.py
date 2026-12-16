@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from logcat_digest import redact
 from logcat_digest.filters import KeptRecord
 from logcat_digest.parser import parse_lines
 
@@ -46,56 +47,100 @@ def kept_records():
 # --- Redactor.redact --------------------------------------------------------------------
 
 
-@todo
-def test_redact_masks_each_kind():
-    # TODO: parametrize (text, expected) with ids, one row per kind, each with a fresh Redactor:
-    #   "mail user@example.com"     -> "mail <EMAIL_1>"
-    #   "to 192.0.2.10"             -> "to <IPV4_1>"
-    #   "via 2001:db8::1"           -> "via <IPV6_1>"
-    #   "mac 00:00:5e:00:53:01"     -> "mac <MAC_1>"   (and a row with "-" separators)
-    #   "password=hunter2"          -> "password=<SECRET_1>"
-    #   "Authorization: Bearer abc" -> "Authorization: Bearer <SECRET_1>"
-    #   'ssid="Example Net"'        -> 'ssid="<SECRET_1>"'
-    #   "modem 000000000000002"     -> "modem <IMEI_1>"
-    ...
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("mail user@example.com", "mail <EMAIL_1>", id="email"),
+        pytest.param("to 192.0.2.10", "to <IPV4_1>", id="ipv4"),
+        pytest.param("via 2001:db8::1", "via <IPV6_1>", id="ipv6"),
+        pytest.param("mac 00:00:5e:00:53:01", "mac <MAC_1>", id="mac-colons"),
+        pytest.param("peer 00-00-5E-00-53-02", "peer <MAC_1>", id="mac-dashes-uppercase"),
+        pytest.param("password=hunter2", "password=<SECRET_1>", id="secret-key-value"),
+        pytest.param(
+            "Authorization: Bearer abc123.def456",
+            "Authorization: Bearer <SECRET_1>",
+            id="secret-bearer",
+        ),
+        pytest.param('ssid="Example Net"', 'ssid="<SECRET_1>"', id="secret-quoted"),
+        pytest.param("modem 000000000000002", "modem <IMEI_1>", id="imei"),
+    ],
+)
+def test_redact_masks_each_kind(text, expected):
+    # A fresh Redactor per row, so every placeholder is number 1 of its kind.
+    redactor = redact.Redactor()
+
+    assert redactor.redact(text, line_no=1) == expected
 
 
-@todo
-def test_redact_leaves_lookalikes_unchanged():
-    # TODO: parametrize text with ids; redact(text) == text and redactions() is empty:
-    #   "app version 1.2.3", "Android 14", "next run at 10:00:05", "(Net.java:42)",
-    #   "build 0x7f12ab34", "object com.example.Foo@7d4793a8", "android::hardware::IBinder",
-    #   "id 1234567890123456" (16 digits: not an IMEI), "999.1.1.1" (not a valid IPv4),
-    #   "package com.example.app".
-    ...
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("app version 1.2.3", id="app-version"),
+        pytest.param("Android 14", id="android-version"),
+        pytest.param("next run at 10:00:05", id="time"),
+        pytest.param("\tat com.example.app.Net.connect(Net.java:42)", id="stack-frame"),
+        pytest.param("build 0x7f12ab34", id="hex-number"),
+        pytest.param("object com.example.Foo@7d4793a8", id="java-object-id"),
+        pytest.param("android::hardware::IBinder", id="cpp-namespace"),
+        pytest.param("00:11:22:33:44", id="mac-five-pairs"),
+        pytest.param("id 1234567890123456", id="sixteen-digits"),
+        pytest.param("999.1.1.1", id="invalid-ipv4"),
+        pytest.param("package com.example.app", id="package"),
+        pytest.param("author=Jane", id="key-prefix-author"),
+    ],
+)
+def test_redact_leaves_lookalikes_unchanged(text):
+    # Values that look like a masked kind but are not private. Each row guards against one false
+    # positive: masking them would hide useful context (versions, times, stack frames) from the
+    # model. Keys are whole words, so "auth" does not match "author".
+    redactor = redact.Redactor()
+
+    assert redactor.redact(text, line_no=1) == text
+    assert redactor.redactions() == []
 
 
-@todo
 def test_same_value_gets_the_same_placeholder():
-    # TODO: one Redactor, two calls with "192.0.2.10" on lines 3 and 4: both give <IPV4_1>.
-    ...
+    # One Redactor remembers each value, so a value seen again keeps its placeholder: the model
+    # can still tell "the same server" from "another server".
+    redactor = redact.Redactor()
+
+    assert redactor.redact("connected to 192.0.2.10", line_no=3) == "connected to <IPV4_1>"
+    assert redactor.redact("lost route to 192.0.2.10", line_no=4) == "lost route to <IPV4_1>"
 
 
-@todo
 def test_numbers_count_per_kind_in_order_of_first_appearance():
-    # TODO: one Redactor: "192.0.2.10" -> <IPV4_1>, "user@example.com" -> <EMAIL_1> (each kind
-    #   starts at 1), "198.51.100.7" -> <IPV4_2>.
-    ...
+    # Each kind has its own counter starting at 1: an e-mail between two IPs is <EMAIL_1>, and
+    # the second IP is <IPV4_2>, not <IPV4_3>.
+    redactor = redact.Redactor()
+
+    assert redactor.redact("to 192.0.2.10", line_no=1) == "to <IPV4_1>"
+    assert redactor.redact("mail user@example.com", line_no=2) == "mail <EMAIL_1>"
+    assert redactor.redact("via 198.51.100.7", line_no=3) == "via <IPV4_2>"
 
 
-@todo
 def test_first_kind_in_kinds_order_wins():
-    # TODO: "token=192.0.2.10" -> "token=<SECRET_1>": the key-value pattern runs before IPv4,
-    #   so the value is masked once, as a secret, and no <IPV4_n> is created.
-    ...
+    # "token=192.0.2.10" matches both SECRET and IPV4. SECRET comes first in KINDS, so the value
+    # is masked once, as a secret, and no IPV4 placeholder is created.
+    redactor = redact.Redactor()
+
+    assert redactor.redact("token=192.0.2.10", line_no=1) == "token=<SECRET_1>"
+    assert [redaction.kind for redaction in redactor.redactions()] == ["SECRET"]
 
 
-@todo
 def test_placeholders_are_not_masked_again():
-    # TODO: with one Redactor, redact the redacted text again: the result is the same and
-    #   redactions() has not grown. Use a text with every kind, so each placeholder is checked
-    #   against every later pattern.
-    ...
+    # A placeholder must never match a later pattern; "password=<SECRET_1>" is the risky case,
+    # since the key is still there. One value of every kind, so each placeholder meets every
+    # pattern. Redacting the result again (on another line) changes nothing and adds nothing.
+    redactor = redact.Redactor()
+    text = (
+        "password=hunter2 user@example.com 00:00:5e:00:53:01 2001:db8::1 192.0.2.10 000000000000002"
+    )
+    redacted = redactor.redact(text, line_no=1)
+    assert redacted == "password=<SECRET_1> <EMAIL_1> <MAC_1> <IPV6_1> <IPV4_1> <IMEI_1>"
+    before = redactor.redactions()
+
+    assert redactor.redact(redacted, line_no=2) == redacted
+    assert redactor.redactions() == before
 
 
 # --- Redactor.redactions ----------------------------------------------------------------

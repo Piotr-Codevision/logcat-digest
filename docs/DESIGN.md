@@ -250,8 +250,10 @@ values that must NOT be masked.
      (6 hex pairs, `:` or `-`), IMEI (exactly 15 digits);
    - values with a clear label: the value after `password`, `passwd`, `token`, `secret`,
      `api_key`/`apikey`, `auth`, `bearer`, `serial`, `imei`, `android_id`, `ssid` (case-insensitive;
-     `=`, `:` or a space). Keys are whole words (`auth` does not match `author`). The key stays
-     readable: `password=<SECRET_1>`. Quoted values are masked inside the quotes.
+     `=` or `:`; only `bearer` takes a plain space, since `token expired` must not mask
+     `expired`). Keys are whole parts of a name: `auth` does not match `author` or `oauth`, and
+     `access_token` matches on `token`. The key stays readable: `password=<SECRET_1>`. Quoted
+     values are masked inside the quotes.
    - Known false positive, accepted: a four-part version such as `1.2.3.4` is a valid IPv4
      address and is masked.
    - Not masked: bare hex or random-looking strings (stack-trace addresses, build hashes), phone
