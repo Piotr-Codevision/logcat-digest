@@ -73,7 +73,8 @@ input (file | stdin)
   -> parser   : text -> LogRecord[] (with original line numbers)
   -> filters  : LogRecord[] + rules + options -> reduced LogRecord[] (+ collapsed-repeat counts,
                 critical blocks kept, per-rule hit counts)
-  -> redact   : text -> redacted text + list of what was masked
+  -> redact   : kept records -> redacted copies (message and continuation text only, line
+                numbers unchanged) + list of what was masked
   -> llm      : token estimate -> budget check -> API call -> Digest + usage
   -> report   : Digest -> Markdown (or JSON via --json)
 ```
@@ -90,7 +91,7 @@ what would be sent, and never calls the API.
 | `rules.py` | The `Rule` data model and the built-in rules (crash, ANR, tombstone, boot loop). Pure data plus small helpers; no matching logic. | — |
 | `filters.py` | Applies rules and options: level / tag / time-window filters; collapsing repeated lines into one with a counter; extraction of matched blocks with their context; critical blocks (`FATAL EXCEPTION`, `ANR in`, stack traces, tombstones) are always kept whole regardless of filters. Reports line counts before/after and hits per rule. | records + rules + options → reduced records + stats |
 | `config.py` | _Planned after the first version._ Loads and validates a configuration file into rules and filter options; clear errors naming the offending rule. | file → rules + options |
-| `redact.py` | Best-effort masking of e-mails, IPv4/IPv6, MAC addresses, serial numbers, tokens/keys. Deterministic placeholders (e.g. `<IP_1>`) so the model can still tell values apart. Returns what was masked for `--show-redacted`. | text → redacted text + redaction list |
+| `redact.py` | Best-effort masking of e-mails, IPv4/IPv6, MAC addresses, IMEI, and labelled secrets (tokens, keys, passwords, serials, SSIDs). Deterministic placeholders (e.g. `<IPV4_1>`) so the model can still tell values apart. Returns what was masked for `--show-redacted`. See "Redaction". | kept records → redacted copies + redaction list |
 | `llm.py` | Everything that talks to the API: model selection (`--model`, `LOGCAT_DIGEST_MODEL`, default cheapest), input token estimate, the request with the system prompt, structured output, reading actual usage. API key only from `ANTHROPIC_API_KEY`. | redacted text → `Digest` + usage |
 | `schema.py` | The result contract shared by `llm.py`, `report.py` and evals: `Digest(summary, issues[], hypotheses[])`; each issue has severity, kind (crash / ANR / error / warning), component or tag, count, line numbers, short description. | — |
 | `report.py` | Render a `Digest` as terminal Markdown, plus a footer with line reduction and token usage. JSON output is a direct dump of the schema. | `Digest` + stats → text |
@@ -230,6 +231,48 @@ questions, and the tags and messages are illustrative, not verified against real
 - **Privacy is unchanged:** rules only select lines. Redaction runs on everything that is sent,
   and `--dry-run` shows the result of both.
 
+## Redaction
+
+Decided 2026-12-16. Best effort: it can miss a value, but it is predictable and tested, including
+values that must NOT be masked.
+
+1. **What is redacted:** the message and the continuation text of the kept records, after
+   filtering. The header (timestamp, pid, tid, level, tag) is never private and is left alone, so
+   a pattern cannot mistake `10:00:05` for an address. Line numbers never change. Input records
+   are not modified; `redact_records` returns copies (another project may hold the same objects).
+   Collapsing happens before redaction, on the original text: lines with different IPs are
+   different lines.
+2. **What is masked in version 1:**
+   - values with a clear shape: e-mail (a "." in the domain, so `com.example.Foo@7d4793a8` is not
+     one), IPv4 and IPv6 (a loose regex finds candidates, `ipaddress.ip_address()` decides), MAC
+     (6 hex pairs, `:` or `-`), IMEI (exactly 15 digits);
+   - values with a clear label: the value after `password`, `passwd`, `token`, `secret`,
+     `api_key`/`apikey`, `auth`, `bearer`, `serial`, `imei`, `android_id`, `ssid` (case-insensitive;
+     `=`, `:` or a space). The key stays readable: `password=<SECRET_1>`. Quoted values are masked
+     inside the quotes.
+   - Not masked: bare hex or random-looking strings (stack-trace addresses, build hashes), phone
+     numbers. See the open questions.
+3. **Placeholders:** `<KIND_N>` with KIND one of `SECRET`, `EMAIL`, `MAC`, `IPV6`, `IPV4`, `IMEI`.
+   Numbered per kind in order of first appearance; the same value gets the same placeholder in
+   the whole input. One `Redactor` per input holds that state; it is still pure (no I/O, same
+   input gives the same output).
+4. **Order:** the kinds above, in that order: most specific first. A value two patterns match
+   (`token=192.0.2.10`) is masked once, by the first (`token=<SECRET_1>`). Placeholders are never
+   masked again.
+5. **`--show-redacted`:** prints, locally only, each placeholder with its kind, original value and
+   line numbers, so the user can check for false positives. The originals are never in the JSON
+   report or in anything sent to the API. Without the flag only counts per kind are shown
+   (`redacted: 3 IPv4, 1 e-mail`).
+6. **Place in the pipeline:** `filter_records` → `redact_records` → rendering. Repeat counts,
+   rule labels and `last_line_no` are carried over unchanged.
+7. **Tests:** `tests/fixtures/redaction.log` (hand-written, reserved documentation values only):
+   one test per kind, the same value → the same placeholder, per-kind numbering, order, no
+   double masking, continuation lines, unchanged line numbers and input, and look-alikes that
+   must stay unchanged (versions, times, `Main.java:42`, `0x7f12ab34`, Java object ids,
+   `android::hardware`, 16-digit ids, `999.1.1.1`). Acceptance criterion 5 is checked in two
+   halves: no fixture value in the redacted records (milestone 3), and none in the API payload
+   (milestone 5).
+
 ## Non-functional requirements
 
 - Python ≥ 3.11, standard library first; the only runtime dependency is `anthropic`.
@@ -262,9 +305,9 @@ Because another project will import the local modules:
 | # | Milestone | Status |
 |---|---|---|
 | 1 | **Parser** with tests on emulator logs, including continuation lines. | Core done, 11 tests green. Open: orphan lines before the first record, `02-29` without a year, blank lines (documented + tested). |
-| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; window mode; line-reduction and per-rule stats. | Next |
-| 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Planned |
-| 4 | **Dry run end to end**: CLI wiring, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Planned |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done (2026-12-16): rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Window mode moved to milestone 4 (CLI preset). |
+| 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Next |
+| 4 | **Dry run end to end**: CLI wiring, window mode preset, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Planned |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Planned |
 | 6 | **Report** (Markdown and JSON). | Planned |
 | 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned |
@@ -319,8 +362,10 @@ deliberately last and must not take time away from the MCP server.
   token-counting endpoint when a key is available — accuracy vs "no network in dry run".
 - Repeat collapsing: exact duplicates only, or normalized (numbers/hex masked) near-duplicates?
 - Structured output: forced tool call with a JSON schema vs JSON-in-prompt with validation.
-- Line numbers after collapsing and redaction: how to keep them stable and verifiable.
-- Serial-number and token patterns: how aggressive before false positives make logs unreadable.
+- Line numbers after collapsing and redaction: decided. Line numbers are the record identity and
+  never change (see "Rule-based filtering" and "Redaction").
+- Redaction after version 1: URL query values, file paths with user names, phone numbers, bare
+  serials without a label. Each needs look-alike tests before it is added (see "Redaction").
 - Parser, still undecided: what happens to lines before the first record (separate list, or a
   record without a level); how to treat a date that does not exist in the assumed year (`02-29`).
 - Is the system prompt long enough for prompt caching to apply on the cheapest model? Measure
