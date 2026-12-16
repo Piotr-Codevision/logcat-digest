@@ -77,6 +77,11 @@ def at(second):
     return datetime(2024, 12, 4, 10, 0, second)
 
 
+def collapse_summary(kept):
+    """Helper: (line_no, repeat_count, last_line_no) of each KeptRecord, in order."""
+    return [(k.record.line_no, k.repeat_count, k.last_line_no) for k in kept]
+
+
 # --- rules.py ---------------------------------------------------------------------------
 
 # Rule validation, in the order of the checks in Rule.__post_init__, each check's rejected
@@ -437,32 +442,81 @@ def test_apply_basic_filters_keeps_records_in_keep(records):
 # --- collapse_repeats -------------------------------------------------------------------
 
 
-@todo
 def test_collapse_repeats_counts_a_run(records):
-    # TODO: wrap every record of SAMPLE_LOG as KeptRecord(record), protected=set(): lines 2-4
-    #   become one KeptRecord with record.line_no == 2, repeat_count == 3, last_line_no == 4;
-    #   every other record stays alone (repeat_count == 1, last_line_no is None), so 14 are
-    #   left. Lines 14 and 16 are the same heartbeat but not consecutive (line 15 between).
-    ...
+    # Lines 2-4 are the same heartbeat: one record, ×3. Lines 14 and 16 are the same heartbeat
+    # too, but line 15 is between them, so they stay apart.
+    kept = [filters.KeptRecord(r) for r in records]
+
+    collapsed = filters.collapse_repeats(kept, protected=set())
+    assert collapse_summary(collapsed) == (
+        [(1, 1, None), (2, 3, 4)] + [(n, 1, None) for n in range(5, 17)]
+    )
 
 
-@todo
-def test_collapse_repeats_keeps_records_that_differ_apart():
-    # TODO: parametrize over what differs between two otherwise identical records: pid,
-    #   level, message, continuation text, rule labels. Each case gives two KeptRecords,
-    #   not one. A different pid is kept on purpose: it shows a process restart. Build the
-    #   records with parse_lines from two hand-written lines (rule labels: KeptRecord(...,
-    #   rules=...)). Add the cases that ARE collapsed into one record with repeat_count == 2:
-    #   only the timestamp differs, and only the tid differs (a thread pool, not an event).
-    ...
+FIRST = "12-04 10:00:00.000   100   100 D Tag: hello\n"
 
 
-@todo
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [
+        ("12-04 10:00:01.000   100   100 D Tag: hello\n", [(1, 2, 2)]),
+        ("12-04 10:00:00.000   100   101 D Tag: hello\n", [(1, 2, 2)]),
+        ("12-04 10:00:00.000   101   100 D Tag: hello\n", [(1, 1, None), (2, 1, None)]),
+        ("12-04 10:00:00.000   100   100 D Other: hello\n", [(1, 1, None), (2, 1, None)]),
+        ("12-04 10:00:00.000   100   100 I Tag: hello\n", [(1, 1, None), (2, 1, None)]),
+        ("12-04 10:00:00.000   100   100 D Tag: hello!\n", [(1, 1, None), (2, 1, None)]),
+    ],
+    ids=[
+        "only-timestamp-differs",
+        "only-tid-differs",
+        "pid-differs",
+        "tag-differs",
+        "level-differs",
+        "message-differs",
+    ],
+)
+def test_collapse_repeats_keeps_records_that_differ_apart(second, expected):
+    # Two records that differ only in the timestamp or the tid (a thread pool) are collapsed;
+    # any other difference keeps them apart. A different pid is a process restart.
+    records = parse_lines([FIRST, second], year=2024)
+
+    collapsed = filters.collapse_repeats([filters.KeptRecord(r) for r in records], protected=set())
+    assert collapse_summary(collapsed) == expected
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        ([FIRST, "\tat A\n", FIRST, "\tat B\n"], [(1, 1, None), (3, 1, None)]),
+        ([FIRST, "\tat A\n", FIRST, "\tat A\n"], [(1, 2, 3)]),
+    ],
+    ids=["different-text", "same-text"],
+)
+def test_collapse_repeats_compares_continuation_text_only(lines, expected):
+    # Continuation lines are (line_no, text) pairs. Only the text is compared: the line numbers
+    # always differ, so comparing whole pairs would never collapse "same-text".
+    records = parse_lines(lines, year=2024)
+
+    collapsed = filters.collapse_repeats([filters.KeptRecord(r) for r in records], protected=set())
+    assert collapse_summary(collapsed) == expected
+
+
+def test_collapse_repeats_keeps_records_with_different_rules_apart():
+    # The same line, once selected by a rule and once not: collapsing would lose the label.
+    first, second = parse_lines([FIRST, FIRST], year=2024)
+    kept = [filters.KeptRecord(first, rules=("my-rule",)), filters.KeptRecord(second)]
+
+    collapsed = filters.collapse_repeats(kept, protected=set())
+    assert collapse_summary(collapsed) == [(1, 1, None), (2, 1, None)]
+
+
 def test_collapse_repeats_never_collapses_protected_records(records):
-    # TODO: lines 2-4 (the same heartbeat) with protected={3}: nothing is collapsed. Line 3 is
-    #   protected, and it also ends the run, so lines 2 and 4 stay apart: three KeptRecords,
-    #   each with repeat_count == 1.
-    ...
+    # Lines 2-4 are the same heartbeat, but line 3 is protected: it is not collapsed and it ends
+    # the run, so lines 2 and 4 stay apart too.
+    kept = [filters.KeptRecord(r) for r in records[1:4]]
+
+    collapsed = filters.collapse_repeats(kept, protected={3})
+    assert collapse_summary(collapsed) == [(2, 1, None), (3, 1, None), (4, 1, None)]
 
 
 # --- filter_records ---------------------------------------------------------------------
