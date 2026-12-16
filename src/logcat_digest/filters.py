@@ -279,33 +279,64 @@ def collapse_repeats(kept: list[KeptRecord], protected: set[int]) -> list[KeptRe
     return collapsed
 
 
+def _line_count(record: LogRecord) -> int:
+    """Physical lines of a record: its own line plus its continuation lines."""
+    return 1 + len(record.continuation)
+
+
 def filter_records(
     records: list[LogRecord],
     rules: tuple[Rule, ...],
     options: FilterOptions,
 ) -> FilterResult:
-    """Run the whole local filtering stage (see DESIGN.md, "Behaviour")."""
-    # TODO: 1. blocks = find_blocks(...), plus find_repeat_blocks(...) only if a rule has
-    #          kind "repeat": until it is implemented, such a rule fails loudly instead of
-    #          being ignored. Blocks are not merged: steps 2 and 3 work on sets of line
-    #          numbers, where overlaps need no extra care.
-    # TODO: 2. from the blocks, build two lookups keyed by line number. Do not test every record
-    #          against every block (records x blocks steps: slow with a rule that fires often).
-    #          Build position = {r.line_no: i for i, r in enumerate(records)} once; a block's
-    #          records are then records[position[b.first_line] : position[b.last_line] + 1].
-    #          - protected: set of line numbers inside always_keep blocks;
-    #          - selected_by: line number -> set of names of the rules whose blocks contain it.
-    #            A set, because two blocks of one rule can overlap; stored in KeptRecord.rules
-    #            as tuple(sorted(names)), so equal sets give equal tuples (collapse key).
-    # TODO: 3. keep = protected | {line numbers in selected_by whose record is inside the time
-    #          window}: every block bypasses level and tag, only always_keep bypasses the time
-    #          window. Apply the basic filters with that `keep`.
-    # TODO: 4. wrap each filtered record: KeptRecord(record, rules=selected_by.get(...)), then
-    #          collapse_repeats(kept, protected).
-    # TODO: 5. fill FilterStats (see its comments), with a small helper
-    #          _line_count(record) = 1 + len(record.continuation):
-    #          - lines_before: sum over all input records; lines_after: over the kept ones;
-    #          - rule_hits: one block = one hit, counted from all blocks; every rule, 0 included;
-    #          - rule_lines: for each kept record, add its line count to each of its rules.
-    # TODO: 6. the output must keep the original order and original line numbers.
-    raise NotImplementedError("TODO: filter_records")
+    """Run the whole local filtering stage (see DESIGN.md, "Behaviour").
+
+    The result keeps the original order and line numbers: every step below keeps the order of
+    its input and never changes a record.
+    """
+    # Blocks are not merged: overlapping blocks just add the same line numbers twice to a set.
+    blocks = find_blocks(records, rules)
+    if any(rule.kind == "repeat" for rule in rules):
+        blocks += find_repeat_blocks(records, rules)
+
+    position = {record.line_no: index for index, record in enumerate(records)}
+    protected: set[int] = set()
+    # A set per line: two blocks of one rule can overlap.
+    selected_by: dict[int, set[str]] = {}
+
+    for block in blocks:
+        for record in records[position[block.first_line] : position[block.last_line] + 1]:
+            selected_by.setdefault(record.line_no, set()).add(block.rule)
+            if block.always_keep:
+                protected.add(record.line_no)
+
+    # Every block bypasses level and tag; only always_keep blocks bypass the time window.
+    keep = protected | {
+        record.line_no
+        for record in records
+        if record.line_no in selected_by and _in_time_window(record, options)
+    }
+    filtered = apply_basic_filters(records, options, keep)
+
+    kept = [
+        KeptRecord(record, rules=tuple(sorted(selected_by.get(record.line_no, ()))))
+        for record in filtered
+    ]
+    collapsed = collapse_repeats(kept, protected)
+
+    # Every rule is listed, 0 included, so a rule that never fired is visible.
+    rule_hits = {rule.name: 0 for rule in rules}
+    rule_lines = {rule.name: 0 for rule in rules}
+    for block in blocks:
+        rule_hits[block.rule] += 1
+    for item in collapsed:
+        for name in item.rules:
+            rule_lines[name] += _line_count(item.record)
+
+    stats = FilterStats(
+        lines_before=sum(_line_count(record) for record in records),
+        lines_after=sum(_line_count(item.record) for item in collapsed),
+        rule_hits=rule_hits,
+        rule_lines=rule_lines,
+    )
+    return FilterResult(records=collapsed, stats=stats)

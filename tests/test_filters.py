@@ -1,8 +1,7 @@
 """Unit tests for rules.py and filters.py.
 
-Tests marked `todo` cover functions that are not implemented yet and are skipped; remove the
-marker when you start on one. The sample log is hand-written with made-up values
-(see tests/fixtures/README.md). Unit tests never call the API.
+The sample log is hand-written with made-up values (see tests/fixtures/README.md). Unit tests
+never call the API.
 """
 
 from collections import Counter
@@ -13,8 +12,6 @@ import pytest
 
 from logcat_digest import filters, rules
 from logcat_digest.parser import parse_lines
-
-todo = pytest.mark.skip(reason="not implemented yet")
 
 # Line numbers (1-based) are noted below; tests refer to them.
 SAMPLE_LOG = """\
@@ -80,6 +77,11 @@ def at(second):
 def collapse_summary(kept):
     """Helper: (line_no, repeat_count, last_line_no) of each KeptRecord, in order."""
     return [(k.record.line_no, k.repeat_count, k.last_line_no) for k in kept]
+
+
+def kept_lines(result):
+    """Helper: line numbers of the records in a FilterResult, in order."""
+    return [k.record.line_no for k in result.records]
 
 
 # --- rules.py ---------------------------------------------------------------------------
@@ -522,109 +524,178 @@ def test_collapse_repeats_never_collapses_protected_records(records):
 # --- filter_records ---------------------------------------------------------------------
 
 
-@todo
 def test_default_level_drops_info_and_debug_noise(records):
-    # TODO: with min_level="W" lines 1-4, 10 and 16 are gone and line 5 is kept. Line 14 (D)
-    #   is kept too, because it lies inside the always_keep ANR block.
-    ...
+    # The default level W drops lines 1-4, 10 and 16 (I and D). Line 14 (D) is kept: it is
+    # inside the always_keep ANR block.
+    result = run_filter(records)
+
+    assert kept_lines(result) == [5, 6, 7, 8, 9, 11, 12, 13, 14, 15]
 
 
-@todo
 def test_crash_survives_a_narrow_tag_and_high_level_filter(records):
-    # TODO: run_filter(records, min_level="F", tags=("Nothing",)): lines 6-9 are still there.
-    ...
+    # Level F and a tag that matches nothing drop every line that is not protected: only the
+    # always_keep blocks are left, the crash (6-9) and the ANR (11-15).
+    result = run_filter(records, min_level="F", tags=("Nothing",))
+
+    assert kept_lines(result) == [6, 7, 8, 9, 11, 12, 13, 14, 15]
 
 
-@todo
 def test_anr_block_is_kept_whole_even_with_level_error(records):
-    # TODO: DESIGN.md acceptance criterion 6, on the sample log: with min_level="E", lines 11-15
-    #   are all kept, including the D line 14 inside the block.
-    ...
+    # Acceptance criterion 6, on the sample log. At level E the ANR lines pass by themselves,
+    # except the D line 14 from another process: it is kept only because the block is protected,
+    # so the report stays whole (11-15). Line 5 (W) is dropped.
+    result = run_filter(records, min_level="E")
+
+    assert kept_lines(result) == [6, 7, 8, 9, 11, 12, 13, 14, 15]
 
 
-@todo
 def test_overlapping_blocks_keep_each_line_once(records):
-    # TODO: blocks are not merged; filter_records uses sets of line numbers. Add a rule on
-    #   "PID: 400" (line 7) with after=3, so its block (lines 7-10) overlaps the crash block
-    #   (6-9). Run with min_level="V" and BUILTIN_RULES + that rule: every line_no appears once,
-    #   and the KeptRecord of lines 7-9 has rules == ("crash", "my-rule"), sorted by name.
-    ...
+    # Blocks are not merged: filter_records keeps a set of line numbers and a set of rule
+    # names per line. A rule on "PID: 400" (line 7) with after=3 gives the block 7-10, which
+    # overlaps the crash block 6-9. Each line is kept once and lists every rule that selected
+    # it. Lines 3-4 are missing only because they are collapsed into line 2.
+    rule = rules.Rule(
+        name="my-rule", match=rules.Match(message="PID: 400"), context=rules.Context(after=3)
+    )
+    result = run_filter(records, min_level="V", rule_set=rules.BUILTIN_RULES + (rule,))
+
+    assert kept_lines(result) == [1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    labels = {k.record.line_no: k.rules for k in result.records}
+    assert labels[6] == ("crash",)
+    assert [labels[line] for line in (7, 8, 9)] == [("crash", "my-rule")] * 3
+    assert labels[10] == ("my-rule",)
 
 
-@todo
 def test_rule_labels_list_each_rule_once(records):
-    # TODO: a rule on "heartbeat" with after=1, min_level="V": lines 2, 3 and 4 each trigger,
-    #   so blocks 2-3, 3-4 and 4-5 overlap, and lines 3 and 4 are each in two blocks of the
-    #   same rule. Expect lines 2-4 as one KeptRecord with repeat_count == 3 and
-    #   rules == ("my-rule",). Without a set per line, line 2 would get ("my-rule",) and
-    #   lines 3-4 ("my-rule", "my-rule"): different labels, so they would not even collapse.
-    ...
+    # A rule on "heartbeat" with after=1 triggers on lines 2, 3 and 4, so its blocks 2-3, 3-4
+    # and 4-5 overlap: lines 3 and 4 are each in two blocks of the same rule. A set per line
+    # lists the rule once. With a list, lines 3-4 would get ("my-rule", "my-rule") and line 2
+    # ("my-rule",): different labels, so the three heartbeats would not even collapse.
+    rule = rules.Rule(
+        name="my-rule", match=rules.Match(message="heartbeat"), context=rules.Context(after=1)
+    )
+    result = run_filter(records, min_level="V", rule_set=rules.BUILTIN_RULES + (rule,))
+
+    kept = {k.record.line_no: k for k in result.records}
+    assert (kept[2].repeat_count, kept[2].last_line_no, kept[2].rules) == (3, 4, ("my-rule",))
 
 
-@todo
 def test_original_line_numbers_are_preserved(records):
-    # TODO: every KeptRecord.record.line_no equals the line number in SAMPLE_LOG.
-    ...
+    # Filtering drops lines but never renumbers: each kept record keeps its line number from
+    # SAMPLE_LOG, so the report can point back to the original log. Level E drops lines 1-5,
+    # 10 and 16, leaving gaps.
+    result = run_filter(records, min_level="E")
+
+    assert kept_lines(result) == [6, 7, 8, 9, 11, 12, 13, 14, 15]
+    sample_lines = SAMPLE_LOG.splitlines()
+    for kept in result.records:
+        assert kept.record.message in sample_lines[kept.record.line_no - 1]
 
 
-@todo
 def test_repeated_lines_are_collapsed_with_a_counter(records):
-    # TODO: through the whole stage: min_level="D": lines 2-4 become one KeptRecord with
-    #   record.line_no == 2, repeat_count == 3 and last_line_no == 4.
-    ...
+    # Through the whole stage: at level D the three heartbeats 2-4 become one KeptRecord that
+    # starts at line 2, counts 3 and ends at line 4.
+    result = run_filter(records, min_level="D")
+
+    assert collapse_summary(result.records)[:3] == [(1, 1, None), (2, 3, 4), (5, 1, None)]
 
 
-@todo
 def test_since_and_until_select_a_time_window(records):
-    # TODO: min_level="V", since=10:00:04, until=10:00:06: lines 5-9 from the window (`until`
-    #   is exclusive, so line 10 at 10:00:06 is out), plus the always_keep ANR block 11-15,
-    #   which is outside the window but kept anyway. min_level="V" so the level filter does not
-    #   hide which lines the window selected.
-    ...
+    # Level V, so only the window decides. 10:00:04-10:00:06 selects lines 5-9; `until` is
+    # exclusive, so line 10 at 10:00:06 is out. The always_keep ANR block 11-15 lies after the
+    # window but is kept anyway.
+    result = run_filter(records, min_level="V", since=at(4), until=at(6))
+
+    assert kept_lines(result) == [5, 6, 7, 8, 9, 11, 12, 13, 14, 15]
 
 
-@todo
-def test_rule_block_bypasses_level_and_tag_but_not_the_time_window(records):
-    # TODO: a rule without always_keep on "disconnected" (line 5) with before=3: block 2-5.
-    #   (a) Default level "W" and tags=("Nothing",): lines 2-5 are kept. The D lines 2-4 of tag
-    #   "Noise" pass only because every block bypasses level and tag.
-    #   (b) Add since=10:00:03, until=10:00:05: only lines 4-5 of the block are left (2-3 are
-    #   before the window). The always_keep blocks 6-9 and 11-15 stay, outside the window.
-    ...
+def test_rule_block_bypasses_level_and_tag(records):
+    # A rule without always_keep on "disconnected" (line 5) with before=3: block 2-5. Level W
+    # and a tag that matches nothing would drop lines 2-5; they pass because every block
+    # bypasses level and tag. Collapsing still applies to the block: the identical heartbeats
+    # 2-4 become one record.
+    rule = rules.Rule(
+        name="my-rule", match=rules.Match(message="disconnected"), context=rules.Context(before=3)
+    )
+    result = run_filter(records, rule_set=rules.BUILTIN_RULES + (rule,), tags=("Nothing",))
+
+    assert kept_lines(result) == [2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15]
+    assert collapse_summary(result.records)[0] == (2, 3, 4)
 
 
-@todo
+def test_rule_block_does_not_bypass_the_time_window(records):
+    # The same block 2-5 with the window 10:00:03-10:00:05: lines 2-3 are before it, so only
+    # 4-5 are left. Only always_keep blocks bypass the window: the crash (6-9) and the ANR
+    # (11-15) stay, outside it.
+    rule = rules.Rule(
+        name="my-rule", match=rules.Match(message="disconnected"), context=rules.Context(before=3)
+    )
+    result = run_filter(
+        records,
+        rule_set=rules.BUILTIN_RULES + (rule,),
+        tags=("Nothing",),
+        since=at(3),
+        until=at(5),
+    )
+
+    assert kept_lines(result) == [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15]
+
+
 def test_stats_report_every_rule_including_zero_hits(records):
-    # TODO: acceptance criterion 8: BUILTIN_RULES plus a user rule for "Bluetooth":
-    #   rule_hits == {"crash": 1, "anr": 1, "my-rule": 0} (plus any later built-in rule
-    #   with 0), and rule_lines has the same keys: {"crash": 4, "anr": 5, "my-rule": 0}.
-    ...
+    # Acceptance criterion 8: a rule that never fires is still listed, with 0. Built from
+    # BUILTIN_RULES, so a later built-in rule (with 0 hits here) does not break the test.
+    rule = rules.Rule(name="my-rule", match=rules.Match(message="Bluetooth"))
+    result = run_filter(records, rule_set=rules.BUILTIN_RULES + (rule,))
+
+    zeros = {builtin.name: 0 for builtin in rules.BUILTIN_RULES} | {"my-rule": 0}
+    assert result.stats.rule_hits == zeros | {"crash": 1, "anr": 1}
+    assert result.stats.rule_lines == zeros | {"crash": 4, "anr": 5}
 
 
-@todo
 def test_stats_count_a_hit_even_when_the_window_drops_its_lines(records):
-    # TODO: a rule without always_keep on "disconnected" (line 5, 10:00:04), since=at(6): the
-    #   rule fired, so rule_hits["my-rule"] == 1, but its block is before the window, so
-    #   rule_lines["my-rule"] == 0. That is how a user sees "fired, but out of the window".
-    ...
+    # The rule fires on line 5 (10:00:04), before the window: one hit, but no lines kept. That
+    # is how a user sees "fired, but out of the window".
+    rule = rules.Rule(name="my-rule", match=rules.Match(message="disconnected"))
+    result = run_filter(records, rule_set=(rule,), since=at(6))
+
+    assert result.stats.rule_hits == {"my-rule": 1}
+    assert result.stats.rule_lines == {"my-rule": 0}
 
 
-@todo
-def test_stats_count_lines_before_and_after(records):
-    # TODO: stats count physical lines (a record plus its continuation lines).
-    #   (a) A hand-built log: a crash record "E AndroidRuntime: FATAL EXCEPTION: main" with two
-    #   continuation lines ("\tat A", "\tat B"), then one "D Noise: x" record. lines_before
-    #   == 4 (2 records). Default level W drops the D record: lines_after == 3.
-    #   (b) SAMPLE_LOG with min_level="V": lines_before == 16; lines 2-4 collapse into one
-    #   record of one line, so lines_after == 14: a collapsed record counts once.
-    ...
+def test_stats_count_continuation_lines():
+    # Stats count physical lines: a record plus its continuation lines. SAMPLE_LOG has no
+    # continuation lines, so this test builds its own input: a crash of 3 lines and a D record.
+    # Level W drops the D record.
+    log = [
+        "12-04 10:00:00.000   400   400 E AndroidRuntime: FATAL EXCEPTION: main\n",
+        "\tat A\n",
+        "\tat B\n",
+        "12-04 10:00:01.000   200   210 D Noise: x\n",
+    ]
+    records = parse_lines(log, year=2024)
+    assert len(records) == 2, "setup: the two 'at' lines must be continuation lines"
+    result = run_filter(records)
+
+    assert (result.stats.lines_before, result.stats.lines_after) == (4, 3)
 
 
-@todo
+def test_stats_count_a_collapsed_record_once(records):
+    # Level V keeps all 16 lines, but the heartbeats 2-4 collapse into one record of one line,
+    # so 14 lines are left.
+    result = run_filter(records, min_level="V")
+
+    assert (result.stats.lines_before, result.stats.lines_after) == (16, 14)
+
+
 def test_empty_input_gives_empty_result():
-    # TODO: filter_records([], BUILTIN_RULES, FilterOptions()): no records, lines_before ==
-    #   lines_after == 0, and rule_hits / rule_lines still list every built-in rule with 0.
-    ...
+    # No records: no output, zero lines, and every rule is still listed with 0.
+    result = filters.filter_records([], rules.BUILTIN_RULES, filters.FilterOptions())
+
+    zeros = {rule.name: 0 for rule in rules.BUILTIN_RULES}
+    assert result.records == []
+    assert (result.stats.lines_before, result.stats.lines_after) == (0, 0)
+    assert result.stats.rule_hits == zeros
+    assert result.stats.rule_lines == zeros
 
 
 # --- on the real eval case --------------------------------------------------------------
@@ -647,7 +718,6 @@ def test_eval_case_anr_block_ends_at_the_end_of_the_report(eval_records):
     assert (anr.first_line, anr.last_line) == (479, 511)
 
 
-@todo
 def test_eval_case_anr_is_kept_whole_at_level_error(eval_records):
     # Acceptance criterion 6: level E and a tag filter that excludes ActivityManager would drop
     # most of the ANR report; the built-in `anr` rule (always_keep) must keep all of it, lines
