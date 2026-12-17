@@ -12,8 +12,10 @@ This module must stay pure (no I/O, no printing, no import of llm/anthropic): it
 reused by another project. Printing the redaction list (`--show-redacted`) belongs in cli.py.
 """
 
+import copy
+import ipaddress
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 from logcat_digest.filters import KeptRecord
@@ -27,14 +29,23 @@ KINDS = ("SECRET", "EMAIL", "MAC", "IPV6", "IPV4", "IMEI")
 PLACEHOLDER = re.compile(r"<[A-Z0-9]+_\d+>")
 
 # SECRET: the VALUE after a known key; the key and the separator stay readable
-# ("password=<SECRET_1>"). Case-insensitive.
+# ("password=<SECRET_1>"). Only keys and schemes are case-insensitive, via (?i:...): the guards
+# around them must see the real case.
 # - Keys are whole parts of a name: no letter or digit right before ("auth" does not match
-#   inside "oauth") or right after ("author=Jane" does not match: after "auth" comes "o", not a
-#   separator). "_", "-" and "." count as separators, so "access_token=x" matches on "token".
-# - Separator "=" or ":", with optional spaces. Only "bearer" takes a plain space ("Bearer xyz"):
-#   for other keys a space is too risky ("token expired at 10:00" would mask "expired").
-# - Value: in quotes, everything inside them, spaces included (ssid="Example Net"); without
-#   quotes, everything up to whitespace, a quote, "," ";" or a closing bracket.
+#   inside "oauth") or right after ("author=Jane": after "auth" comes "o", not a separator).
+#   "_", "-" and "." count as separators, so "access_token=x" matches on "token". In CamelCase a
+#   key also starts at an uppercase letter after a lowercase one ("authToken" matches on "Token").
+# - A key may be quoted, as in JSON ('{"password": "a b"}'). Separator "=" or ":", with optional
+#   spaces or tabs, never a line break.
+# - The schemes "Bearer" and "Basic" take a plain space ("Bearer xyz"). After a key the scheme
+#   stays readable too: "auth: Bearer xyz" masks "xyz", not "Bearer". No other key takes a plain
+#   space: "token expired at 10:00" must not mask "expired".
+# - Value: in quotes, everything inside them, spaces and escaped quotes included; without quotes,
+#   everything up to whitespace, a quote, "," ";" or a closing bracket. An opening quote without
+#   a closing one does not hide the value: it is masked up to the end of the word. An empty value
+#   and "null" hide nothing and stay ("errorCallbackToken=null").
+# - URL credentials: "http://bob:pw@example.com" -> "http://<SECRET_1>@example.com" (user and
+#   password together). This branch has no prefix.
 _SECRET_KEYS = (
     "password",
     "passwd",
@@ -48,25 +59,77 @@ _SECRET_KEYS = (
     "android_id",
     "ssid",
 )
+_KEY_START = r"(?:(?<![A-Za-z0-9])|(?<=[a-z])(?=[A-Z]))"
+_KEY = r"(?i:" + "|".join(_SECRET_KEYS) + r")"
+_SCHEME = r"(?i:bearer|basic)[ \t]+"
 _SECRET = re.compile(
-    r"(?<![A-Za-z0-9])"
-    r"(?P<prefix>(?:" + "|".join(_SECRET_KEYS) + r")\s*[=:]\s*|bearer\s+)"
-    r"(?:\"(?P<double>[^\"]*)\"|'(?P<single>[^']*)'|(?P<bare>[^\s\"',;)\]}]+))",
-    re.IGNORECASE,
+    r"(?P<prefix>"
+    + _KEY_START
+    + _KEY
+    + r"[\"']?[ \t]*[=:][ \t]*(?:"
+    + _SCHEME
+    + r")?"
+    + r"|(?<![A-Za-z0-9])"
+    + _SCHEME
+    + r")"
+    r"(?:\"(?P<double>(?:[^\"\\]|\\.)*)\""
+    r"|'(?P<single>(?:[^'\\]|\\.)*)'"
+    r"|(?P<open>[\"'])?(?P<bare>[^\s\"',;)\]}]+))"
+    r"|(?<=://)(?P<userinfo>[^\s/:@]+:[^\s/@]+)(?=@)"
 )
 
-# One compiled pattern per kind, compiled once at import. A kind without a pattern is skipped.
+# EMAIL: local@domain, with at least one "." in the domain and a TLD of letters, so a Java
+# object id ("com.example.Foo@7d4793a8") and a HAL name ("IFoo@1.0::IFoo") are not e-mails.
+# A "TLD" that is a common file extension is a resource name, not an e-mail ("logo@2x.png").
+_FILE_EXTENSIONS = r"(?i:png|jpe?g|gif|webp|svg|bmp|ico|apk|dex|jar|xml|json|txt|log)"
+_EMAIL = re.compile(
+    r"(?<![\w.%+-])"
+    r"[\w.%+-]+(?:'[\w.%+-]+)*"  # allows o'brien
+    r"@(?![0-9]+\.[0-9]+(?:-|::))"  # not an Android HAL name (@2.4-impl.so)
+    r"(?:[^\W_](?:[\w-]*[^\W_])?\.)+"
+    r"(?!" + _FILE_EXTENSIONS + r"(?![\w-]))"
+    r"(?:xn--[A-Za-z0-9-]+|[^\W\d_]{2,})"
+    r"(?![\w-])"
+)
+
+# MAC: exactly 6 hex pairs with one separator throughout (":" or "-"), not part of a longer
+# hex list.
+_MAC = re.compile(
+    r"(?<![0-9A-Za-z])"
+    r"(?<!(?<![0-9A-Za-z])[0-9A-Fa-f]{2}[:-])"  # not the tail of a longer hex list
+    r"[0-9A-Fa-f]{2}(?P<sep>[:-])(?:[0-9A-Fa-f]{2}(?P=sep)){4}[0-9A-Fa-f]{2}"
+    r"(?![0-9A-Za-z])"
+    r"(?!(?P=sep)[0-9A-Fa-f]{2}(?![0-9A-Za-z]))"  # nor its head
+)
+
+# Four dot-separated groups of 1-3 digits; shared by IPv4 and IPv4-in-IPv6 ("::ffff:192.0.2.1").
+_DOTTED = r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}"
+
+# IPV6: loose on purpose, it only finds candidates (two or more ":" groups, optional zone id);
+# Redactor._replace keeps those ipaddress accepts. "10:00:05" is a candidate, then rejected.
+_IPV6 = re.compile(
+    r"(?<![0-9A-Za-z])"
+    r"(?:[0-9A-Fa-f]{0,4}:){2,}"
+    r"(?:" + _DOTTED + r"|[0-9A-Fa-f]{1,4}|(?<=::))"
+    r"(?![0-9A-Za-z])(?!\.[0-9])"
+    r"(?:%[0-9A-Za-z_]+(?:[.-][0-9A-Za-z_]+)*)?"  # zone id, e.g. %wlan0
+)
+
+# IPV4: a dotted quad that is not part of a longer dotted number ("1.2.3.4.5" is a version);
+# validated by ipaddress like IPV6, so "999.1.1.1" stays.
+_IPV4 = re.compile(r"(?<![0-9A-Za-z])(?<![0-9]\.)" + _DOTTED + r"(?![0-9])(?!\.[0-9])")
+
+# IMEI: exactly 15 digits, not inside a longer number, identifier or hash.
+_IMEI = re.compile(r"(?<![0-9A-Za-z])(?<![0-9]\.)[0-9]{15}(?![0-9A-Za-z])(?!\.[0-9])")
+
+# One compiled pattern per kind, compiled once at import. Every kind in KINDS must have one.
 PATTERNS: dict[str, re.Pattern[str]] = {
     "SECRET": _SECRET,
-    # TODO: EMAIL: local@domain with at least one "." in the domain, so a Java object id
-    #   ("com.example.Foo@7d4793a8") is not an e-mail.
-    # TODO: MAC: exactly 6 hex pairs separated by ":" or "-". Decide: are 00:00:5e:00:53:01
-    #   and 00-00-5E-00-53-01 the same value (one placeholder)? Then normalize before lookup.
-    # TODO: IPV6 / IPV4: a loose regex finds candidates, then ipaddress.ip_address() (standard
-    #   library) decides, in Redactor._replace. A rejected candidate ("10:00:05", "999.1.1.1",
-    #   "android::hardware") is left unchanged.
-    # TODO: IMEI: exactly 15 digits, with no digit right before or after (a 16-digit number is
-    #   not an IMEI).
+    "EMAIL": _EMAIL,
+    "MAC": _MAC,
+    "IPV6": _IPV6,
+    "IPV4": _IPV4,
+    "IMEI": _IMEI,
 }
 
 
@@ -95,9 +158,11 @@ class Redactor:
     """
 
     def __init__(self) -> None:
-        # (kind, original value) -> placeholder. The kind is part of the key: "192.0.2.10" as a
-        # secret ("token=192.0.2.10") and as an address are two different placeholders.
+        # (kind, normalized value) -> placeholder. The kind is part of the key: "192.0.2.10" as
+        # a secret ("token=192.0.2.10") and as an address are two different placeholders.
         self._placeholders: dict[tuple[str, str], str] = {}
+        # placeholder -> the value as first seen, for the redaction list.
+        self._originals: dict[str, str] = {}
         # kind -> the last number used (absent = none yet), so each kind counts from 1.
         self._counts: dict[str, int] = {}
         # placeholder -> line numbers where its value appeared.
@@ -109,9 +174,7 @@ class Redactor:
         `line_no` is recorded for each value found, for the redaction list.
         """
         for kind in KINDS:
-            pattern = PATTERNS.get(kind)
-            if pattern is None:
-                continue
+            pattern = PATTERNS[kind]  # KeyError: a kind was added to KINDS without a pattern
             # re.sub calls the function once per match and puts its return value in place of
             # the match. partial() fixes kind and line_no; re.sub adds the match.
             text = pattern.sub(partial(self._replace, kind, line_no), text)
@@ -120,22 +183,34 @@ class Redactor:
     def _replace(self, kind: str, line_no: int, match: re.Match[str]) -> str:
         """The replacement for one match of `kind`'s pattern; the match itself = no change."""
         if kind == "SECRET":
-            quote, value = _secret_value(match)
-            if not value or PLACEHOLDER.fullmatch(value):
+            opening, value, closing = _secret_value(match)
+            if not value or value.lower() == "null" or PLACEHOLDER.fullmatch(value):
                 return match.group(0)
             placeholder = self._placeholder_for(kind, value, line_no)
-            return f"{match.group('prefix')}{quote}{placeholder}{quote}"
+            prefix = match.group("prefix") or ""  # None for URL credentials
+            return f"{prefix}{opening}{placeholder}{closing}"
 
-        # TODO: IPV4 / IPV6: return match.group(0) unchanged if ipaddress.ip_address() rejects
-        #   it (it raises ValueError).
+        # The IPv4/IPv6 patterns only find candidates; ipaddress decides. A rejected candidate
+        # ("10:00:05", "999.1.1.1") is not an address and stays unchanged. The unspecified
+        # address ("::", "0.0.0.0") is never private, and "::" is also a separator in logs.
+        if kind in ("IPV4", "IPV6"):
+            address = _ip_address(kind, match.group(0))
+            if address is None or address.is_unspecified:
+                return match.group(0)
+
         return self._placeholder_for(kind, match.group(0), line_no)
 
     def _placeholder_for(self, kind: str, value: str, line_no: int) -> str:
-        """The placeholder of `value`: the one it already has, or the next number of `kind`."""
-        key = (kind, value)
+        """The placeholder of `value`: the one it already has, or the next number of `kind`.
+
+        Two spellings of one value ("A@Example.com", "a@example.com") share a placeholder;
+        the redaction list shows the first spelling seen.
+        """
+        key = (kind, _normalized(kind, value))
         if key not in self._placeholders:
             self._counts[kind] = self._counts.get(kind, 0) + 1
             self._placeholders[key] = f"<{kind}_{self._counts[kind]}>"
+            self._originals[self._placeholders[key]] = value
         placeholder = self._placeholders[key]
         self._lines.setdefault(placeholder, set()).add(line_no)
         return placeholder
@@ -146,23 +221,57 @@ class Redactor:
             Redaction(
                 placeholder=placeholder,
                 kind=kind,
-                original=original,
+                original=self._originals[placeholder],
                 line_numbers=tuple(sorted(self._lines[placeholder])),
             )
-            for (kind, original), placeholder in self._placeholders.items()
+            for (kind, _), placeholder in self._placeholders.items()
         ]
         # Within one kind, _placeholders holds values in number order (1, 2, ...), so a stable
         # sort by kind alone keeps <IPV4_9> before <IPV4_10>: no need to parse the numbers.
         return sorted(redactions, key=lambda redaction: KINDS.index(redaction.kind))
 
 
-def _secret_value(match: re.Match[str]) -> tuple[str, str]:
-    """The quote around a SECRET value ("" if none) and the value itself."""
+def _secret_value(match: re.Match[str]) -> tuple[str, str, str]:
+    """A SECRET value with the text kept around it: (opening quote, value, closing quote)."""
     if match.group("double") is not None:
-        return '"', match.group("double")
+        return '"', match.group("double"), '"'
     if match.group("single") is not None:
-        return "'", match.group("single")
-    return "", match.group("bare")
+        return "'", match.group("single"), "'"
+    if match.group("userinfo") is not None:
+        return "", match.group("userinfo"), ""
+    return match.group("open") or "", match.group("bare"), ""
+
+
+def _ip_address(kind: str, value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """`value` as an address, or None if ipaddress rejects it.
+
+    ipaddress rejects IPv4 with leading zeros ("192.168.001.001"); some logs print addresses
+    that way, so an IPv4 candidate is tried again without them.
+    """
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        pass
+    if kind == "IPV4":
+        try:
+            return ipaddress.ip_address(".".join(str(int(part)) for part in value.split(".")))
+        except ValueError:
+            pass
+    return None
+
+
+def _normalized(kind: str, value: str) -> str:
+    """The form two spellings of one value share: the lookup key for its placeholder."""
+    if kind == "EMAIL":
+        return value.lower()
+    if kind == "MAC":
+        return value.lower().replace("-", ":")
+    if kind in ("IPV4", "IPV6"):
+        # Only called for addresses _replace accepted, so never "None". str() gives the
+        # canonical form: "2001:DB8:0:0:0:0:0:1" -> "2001:db8::1",
+        # "192.168.001.001" -> "192.168.1.1".
+        return str(_ip_address(kind, value))
+    return value  # SECRET (case matters), IMEI: as written
 
 
 def redact_records(kept: list[KeptRecord]) -> RedactResult:
@@ -171,8 +280,15 @@ def redact_records(kept: list[KeptRecord]) -> RedactResult:
     Only the message and the continuation text change. The input records are not modified:
     LogRecord is a mutable class and other code (e.g. the MCP server) may hold the same objects.
     """
-    # TODO: one Redactor for the whole list. For each KeptRecord: redact the message (record's
-    #   line_no) and each continuation line (its own line_no), build a new LogRecord with the
-    #   same header fields and line numbers, then dataclasses.replace(kept_record, record=...).
-    #   repeat_count, last_line_no and rules are kept as they are.
-    raise NotImplementedError("TODO: redact_records")
+    redactor = Redactor()
+    records = []
+    for kept_record in kept:
+        original = kept_record.record
+        record = copy.copy(original)  # a new object: the caller's record is not touched
+        record.message = redactor.redact(original.message, original.line_no)
+        record.continuation = tuple(
+            (line_no, redactor.redact(text, line_no)) for line_no, text in original.continuation
+        )
+        # replace(): a new KeptRecord; repeat_count, last_line_no and rules stay as they are.
+        records.append(replace(kept_record, record=record))
+    return RedactResult(records=records, redactions=redactor.redactions())
