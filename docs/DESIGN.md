@@ -80,7 +80,7 @@ input (file | stdin)
 ```
 
 `--dry-run` runs everything up to and including redaction and the token estimate, shows exactly
-what would be sent, and never calls the API.
+what would be sent, and never calls the API (see "Dry run output").
 
 ## Modules in `src/logcat_digest/`
 
@@ -92,7 +92,7 @@ what would be sent, and never calls the API.
 | `filters.py` | Applies rules and options: level / tag / time-window filters; collapsing repeated lines into one with a counter; extraction of matched blocks with their context; critical blocks (`FATAL EXCEPTION`, `ANR in`, stack traces, tombstones) are always kept whole regardless of filters. Reports line counts before/after and hits per rule. | records + rules + options → reduced records + stats |
 | `config.py` | _Planned after the first version._ Loads and validates a configuration file into rules and filter options; clear errors naming the offending rule. | file → rules + options |
 | `redact.py` | Best-effort masking of e-mails, IPv4/IPv6, MAC addresses, IMEI, and labelled secrets (tokens, keys, passwords, serials, SSIDs). Deterministic placeholders (e.g. `<IPV4_1>`) so the model can still tell values apart. Returns what was masked for `--show-redacted`. See "Redaction". | kept records → redacted copies + redaction list |
-| `llm.py` | Everything that talks to the API: model selection (`--model`, `LOGCAT_DIGEST_MODEL`, default cheapest), input token estimate, the request with the system prompt, structured output, reading actual usage. API key only from `ANTHROPIC_API_KEY`. | redacted text → `Digest` + usage |
+| `llm.py` | Everything that talks to the API: model selection (`--model`, `LOGCAT_DIGEST_MODEL`, default cheapest), input token estimate, formatting the kept records into the text that is sent (shared with `--dry-run`, see "Dry run output"), the request with the system prompt, structured output, reading actual usage. API key only from `ANTHROPIC_API_KEY`; formatting and the estimate need neither the key nor the network. | redacted records → payload text → `Digest` + usage |
 | `schema.py` | The result contract shared by `llm.py`, `report.py` and evals: `Digest(summary, issues[], hypotheses[])`; each issue has severity, kind (crash / ANR / error / warning), component or tag, count, line numbers, short description. | — |
 | `report.py` | Render a `Digest` as terminal Markdown, plus a footer with line reduction and token usage. JSON output is a direct dump of the schema. | `Digest` + stats → text |
 
@@ -101,14 +101,66 @@ what would be sent, and never calls the API.
 - Options: `--level` (default `W`), `--tag` (repeatable), `--since`, `--until`,
   `--max-tokens-in` (default 20 000), `--model`, `--json`, `--dry-run`, `--show-redacted`,
   `--version`. Planned with the configuration file: `--config PATH`.
-- Time arguments use the log's own format (`MM-DD HH:MM:SS`); there is no year in `threadtime`.
+- Time arguments use the log's own format, `MM-DD HH:MM:SS`, so a range can be copied from the
+  log. Milliseconds are optional (`12-04 15:49:59.759` is accepted as copied); help and error
+  messages show the short form. The value has a space, so it is quoted:
+  `--since "12-04 15:49:00"`.
+  - `--until` includes the time given, to the end of its precision: `--until "12-04 15:49:59"`
+    keeps `15:49:59.759`, so copying the timestamp of the last wanted line keeps that line. The
+    CLI adds 1 s (1 ms when milliseconds are given) and passes the result to the half-open filter
+    (see "Behaviour", point 2). Consecutive windows: `--until 10:29:59`, then `--since 10:30:00`.
+  - Year: `threadtime` has none. The CLI uses the same year as the parser, so the arguments and
+    the records always compare. A log crossing New Year is not supported in v1 (see the open
+    questions).
+  - Checked by an argparse `type=` function before any work, with the format in the message
+    (`--since: expected MM-DD HH:MM:SS, got '12/04 10:15'`). `since` must be before `until`.
 - Mode: by default, everything that passes `--level`, `--tag` and the time window is sent, plus
   the blocks the rules select (see "Behaviour", point 2). Window mode (`--window`, name to be
   decided) is a preset of the same filter: a time window, no tag filter. Both modes go through
   redaction and the token budget.
 - Before any API call: lines before/after filtering and the token estimate are shown.
 - Estimate above `--max-tokens-in`: stop and ask (interactive) or fail (non-interactive), never send silently.
-- Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget exceeded.
+- Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget
+  exceeded (also in `--dry-run`).
+
+### Dry run output
+
+`--dry-run` shows what would be sent, makes no API call and needs no API key or network.
+
+1. **What is shown:** the log part of the request (the user message), in full and exactly as it
+   would be sent. The system prompt is fixed text: it is counted in the token estimate, not
+   printed.
+2. **Line format of the payload** (also the model's input format): one function in `llm.py`,
+   `format_records`, builds it for both `--dry-run` and the API call, so the two cannot drift.
+   - A record: `<line_no>: <line>`; the line is the `threadtime` header unchanged plus the
+     redacted message.
+   - A continuation line has its own number: `13: java.lang.IllegalStateException: ...`.
+   - A collapsed record: `<first>-<last> (×<count>): <first record's line>`, e.g.
+     `2-4 (×3): 12-04 10:00:01.000   200   210 D Noise: heartbeat`; `last` is
+     `KeptRecord.last_line_no`, its continuation lines follow with their own numbers.
+   - Rule names are not in the payload (they are in the stats); dropped lines show as jumps in
+     the numbers.
+3. **Streams:** stdout gets the payload and nothing else (`--dry-run > payload.txt` saves exactly
+   what would be sent). stderr gets the summary and the `--show-redacted` list, so originals never
+   end up in a saved payload.
+4. **Summary** (stderr): a "nothing was sent" line; physical lines before → after with the
+   reduction in percent; every rule with its hits and lines, zero included; redaction counts per
+   kind (`--show-redacted` adds the full list); the token estimate against `--max-tokens-in` and
+   the model name. Example:
+
+   ```
+   dry run: nothing was sent
+   lines:    611 -> 74 (-88%)
+   rules:    crash 0 hits; anr 1 hit, 31 lines; tombstone 0 hits; boot-loop 0 hits
+   redacted: 2 IPv4, 1 e-mail, 1 secret
+   tokens:   ~2,150 of 20,000 (estimate; model <model id>)
+   ```
+5. **Token estimate:** offline only (characters / 4, system prompt included), always marked `~`
+   and "estimate". Whether a real run counts exactly is decided with milestone 5.
+6. **Over budget:** everything is still printed, plus `over budget: ~24,800 > 20,000`; exit code
+   `3`, like a real run.
+7. **`--dry-run --json`:** a usage error in v1 (exit code `2`, "not supported yet"); the JSON
+   output is the digest's format, a dry-run JSON shape can be added later.
 
 ## Rule-based filtering
 
@@ -159,8 +211,9 @@ Built-in rules, shipped in `rules.py`:
    window still applies to them. Blocks of `always_keep` rules bypass the time window too: a
    crash is never lost.
    The time window is half-open: `since <= time < until`, like `range()`. Consecutive windows
-   (10:00–10:30, 10:30–11:00) then neither overlap nor leave a hole. If `--until 10:30` should
-   mean "to the end of 10:30", the CLI passes 10:31 to the filter; the filter stays simple.
+   (10:00–10:30, 10:30–11:00) then neither overlap nor leave a hole. `--until` on the command
+   line includes the second given; the CLI converts it to this exclusive bound (see "CLI
+   behaviour"), so the filter stays simple.
 3. Repeat collapsing runs after block selection and filtering, on records that are next to each
    other in the filtered list. Records are identical when everything but the timestamp, the tid
    and the line numbers is equal: pid, tag, level, message, the text of continuation lines, and the
@@ -427,8 +480,9 @@ deliberately last and must not take time away from the MCP server.
 
 ## Open design questions (for brainstorming)
 
-- Token estimate in `--dry-run` without a key: offline heuristic (characters / ~4) vs the API's
-  token-counting endpoint when a key is available — accuracy vs "no network in dry run".
+- Token estimate in a real run: the offline heuristic (as in `--dry-run`, see "Dry run output")
+  or the API's token-counting endpoint, which needs the key and the network. Decide with
+  milestone 5.
 - Repeat collapsing: exact duplicates only, or normalized (numbers/hex masked) near-duplicates?
 - Structured output: forced tool call with a JSON schema vs JSON-in-prompt with validation.
 - Line numbers after collapsing and redaction: decided. Line numbers are the record identity and
@@ -455,6 +509,9 @@ deliberately last and must not take time away from the MCP server.
   emulator, and what thresholds avoid false positives? Check on real emulator logs first.
 - Configuration format: JSON (no comments, but easy for other tools to write) or TOML (comments,
   in the standard library since Python 3.11)? Decide before milestone 8; the data model is the same.
+- A log that crosses New Year (`12-31` → `01-01`): the parser gives both dates the same year,
+  so January sorts before December and a time window across midnight is wrong. Possible fix:
+  add a year when the month goes down. Not in v1.
 - Window mode trigger (a CLI preset, see "Window mode"): separate flag, or implied by
   `--since`/`--until` without a tag filter? Its own default level?
 - Substring vs regex in `match`: is plain substring plus an explicit `regex: true` enough?
