@@ -58,6 +58,8 @@ cover/
 
 # Django stuff:
 *.log
+# Hand-written test fixtures are logs too, and must be committed.
+!tests/fixtures/*.log
 local_settings.py
 db.sqlite3
 db.sqlite3-journal

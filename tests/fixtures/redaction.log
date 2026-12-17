@@ -1,0 +1,17 @@
+12-04 11:00:00.000  1000  1000 I AccountManager: signed in as user@example.com
+12-04 11:00:01.000  1000  1000 I AccountManager: sync for user@example.com started
+12-04 11:00:02.000  1100  1100 I ConnectivityService: connected to 192.0.2.10 via 198.51.100.7
+12-04 11:00:03.000  1100  1100 W ConnectivityService: lost route to 192.0.2.10
+12-04 11:00:04.000  1100  1100 I ConnectivityService: IPv6 address 2001:db8::1, gateway fe80::1
+12-04 11:00:05.000  1200  1200 I WifiService: MAC 00:00:5e:00:53:01, peer 00-00-5E-00-53-02
+12-04 11:00:06.000  1200  1200 I WifiService: connecting to ssid="Example Net"
+12-04 11:00:07.000  1300  1300 D HttpClient: Authorization: Bearer abc123.def456
+12-04 11:00:08.000  1300  1300 D HttpClient: login password=hunter2, token=192.0.2.10
+12-04 11:00:09.000  1400  1400 I DeviceInfo: imei=000000000000001 serial=EXAMPLE0SERIAL
+12-04 11:00:10.000  1400  1400 I DeviceInfo: modem reports 000000000000002
+12-04 11:00:11.000  1500  1500 E AndroidRuntime: FATAL EXCEPTION: main
+java.lang.IllegalStateException: cannot reach 198.51.100.7
+	at com.example.app.Net.connect(Net.java:42)
+12-04 11:00:12.000  1600  1600 I Version: Android 14, app version 1.2.3, build 0x7f12ab34
+12-04 11:00:13.000  1600  1600 I Scheduler: next run at 10:00:05, object com.example.Foo@7d4793a8
+12-04 11:00:14.000  1600  1600 W libbinder: android::hardware::IBinder died, id 1234567890123456

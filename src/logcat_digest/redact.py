@@ -1,10 +1,10 @@
 """Best-effort redaction of sensitive data before text leaves the machine.
 
 Masks values with a clear shape (e-mail, IPv4, IPv6, MAC, IMEI) or a clear label (the value
-after `password=`, `token=`, `Bearer`, ...) in the message and continuation text of the kept
-records. Each value becomes a numbered placeholder such as `<IPV4_1>`; the same value gets the
-same placeholder in the whole input, so the model can still tell values apart. The header of a
-line (timestamp, pid, tid, level, tag) and the line numbers are never changed.
+after `password=`, `token=`, `Authorization: Bearer`, ...) in the message and continuation text
+of the kept records. Each value becomes a numbered placeholder such as `<IPV4_1>`; the same
+value gets the same placeholder in the whole input, so the model can still tell values apart.
+The header of a line (timestamp, pid, tid, level, tag) and the line numbers are never changed.
 
 See docs/DESIGN.md, section "Redaction", for the intended behaviour.
 
@@ -21,8 +21,10 @@ from functools import partial
 from logcat_digest.filters import KeptRecord
 
 # Kinds in the order they are applied: most specific first, so a value that two patterns match
-# (e.g. `token=192.0.2.10`) is masked once, by the first. The kind is the placeholder prefix.
-KINDS = ("SECRET", "EMAIL", "MAC", "IPV6", "IPV4", "IMEI")
+# (e.g. `token=192.0.2.10`) is masked once, by the first. IPV6 runs before MAC: an address whose
+# last six groups have two digits ("2001:db8:aa:bb:cc:dd:ee:ff") is one IPv6, not a prefix and a
+# MAC; ipaddress never accepts a MAC (6 groups, no "::"). The kind is the placeholder prefix.
+KINDS = ("SECRET", "EMAIL", "IPV6", "MAC", "IPV4", "IMEI")
 
 # What this module writes in place of a value: "<SECRET_1>", "<IPV4_12>". A value that already
 # looks like this is never masked again.
@@ -37,12 +39,15 @@ PLACEHOLDER = re.compile(r"<[A-Z0-9]+_\d+>")
 #   key also starts at an uppercase letter after a lowercase one ("authToken" matches on "Token").
 # - A key may be quoted, as in JSON ('{"password": "a b"}'). Separator "=" or ":", with optional
 #   spaces or tabs, never a line break.
-# - The schemes "Bearer" and "Basic" take a plain space ("Bearer xyz"). After a key the scheme
-#   stays readable too: "auth: Bearer xyz" masks "xyz", not "Bearer". No other key takes a plain
-#   space: "token expired at 10:00" must not mask "expired".
+# - The schemes "Bearer" and "Basic" take a plain space, and only after a key: "Authorization:
+#   Bearer xyz" masks "xyz", not "Bearer". Without a key they are ordinary words ("basic mode",
+#   "bearer token missing"), so "Bearer xyz" alone is not masked (a known limit). No key takes a
+#   plain space: "token expired at 10:00" must not mask "expired".
 # - Value: in quotes, everything inside them, spaces and escaped quotes included; without quotes,
 #   everything up to whitespace, a quote, "," ";" or a closing bracket. An opening quote without
-#   a closing one does not hide the value: it is masked up to the end of the word. An empty value
+#   a closing one does not hide the value: it is masked up to the end of the word. A quoted value
+#   never runs past a space and the next "key=": its closing quote counts as missing, so the
+#   next secret is still found ('token="abc password="x"' masks "abc" and "x"). An empty value
 #   and "null" hide nothing and stay ("errorCallbackToken=null").
 # - URL credentials: "http://bob:pw@example.com" -> "http://<SECRET_1>@example.com" (user and
 #   password together). This branch has no prefix.
@@ -53,6 +58,7 @@ _SECRET_KEYS = (
     "secret",
     "api_key",
     "apikey",
+    "authorization",
     "auth",
     "serial",
     "imei",
@@ -62,18 +68,13 @@ _SECRET_KEYS = (
 _KEY_START = r"(?:(?<![A-Za-z0-9])|(?<=[a-z])(?=[A-Z]))"
 _KEY = r"(?i:" + "|".join(_SECRET_KEYS) + r")"
 _SCHEME = r"(?i:bearer|basic)[ \t]+"
+# Inside quotes: the next character does not start " key=" (a space, then a key, maybe within a
+# longer name like "authToken", then the separator).
+_NO_NEXT_KEY = r"(?![ \t]+[\w-]*?" + _KEY + r"[\"']?[ \t]*[=:])"
 _SECRET = re.compile(
-    r"(?P<prefix>"
-    + _KEY_START
-    + _KEY
-    + r"[\"']?[ \t]*[=:][ \t]*(?:"
-    + _SCHEME
-    + r")?"
-    + r"|(?<![A-Za-z0-9])"
-    + _SCHEME
-    + r")"
-    r"(?:\"(?P<double>(?:[^\"\\]|\\.)*)\""
-    r"|'(?P<single>(?:[^'\\]|\\.)*)'"
+    r"(?P<prefix>" + _KEY_START + _KEY + r"[\"']?[ \t]*[=:][ \t]*(?:" + _SCHEME + r")?)"
+    r"(?:\"(?P<double>(?:" + _NO_NEXT_KEY + r"(?:[^\"\\]|\\.))*)\""
+    r"|'(?P<single>(?:" + _NO_NEXT_KEY + r"(?:[^'\\]|\\.))*)'"
     r"|(?P<open>[\"'])?(?P<bare>[^\s\"',;)\]}]+))"
     r"|(?<=://)(?P<userinfo>[^\s/:@]+:[^\s/@]+)(?=@)"
 )

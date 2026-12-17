@@ -3,8 +3,6 @@
 Short description of planned functionality, intended as input for backlog planning.
 Implementation is done by the owner; Claude is used for brainstorming, review and design alignment.
 
-_Last updated: 2026-12-16._
-
 ## Purpose
 
 A CLI that turns a long Android logcat into a short, trustworthy digest: what happened, what is
@@ -235,7 +233,7 @@ questions, and the tags and messages are illustrative, not verified against real
 
 ## Redaction
 
-Decided 2026-12-16, refined 2026-12-17 after a review with corner cases. Best effort: it can miss a value, but it is predictable and tested, including
+Refined after a review with corner cases. Best effort: it can miss a value, but it is predictable and tested, including
 values that must NOT be masked.
 
 1. **What is redacted:** the message and the continuation text of the kept records, after
@@ -249,45 +247,51 @@ values that must NOT be masked.
      one), IPv4 and IPv6 (a loose regex finds candidates, `ipaddress.ip_address()` decides), MAC
      (6 hex pairs, `:` or `-`), IMEI (exactly 15 digits);
    - values with a clear label (SECRET): the value after `password`, `passwd`, `token`,
-     `secret`, `api_key`/`apikey`, `auth`, `serial`, `imei`, `android_id`, `ssid`
+     `secret`, `api_key`/`apikey`, `authorization`, `auth`, `serial`, `imei`, `android_id`, `ssid`
      (case-insensitive). The key stays readable: `password=<SECRET_1>`.
      - Separator `=` or `:` with optional spaces or tabs on one line; a key may be quoted, as in
        JSON (`{"password": "a b"}`).
      - Keys are whole parts of a name: `auth` does not match `author` or `oauth`;
        `access_token` matches on `token`; in CamelCase a key starts at an uppercase letter after
        a lowercase one (`authToken`, `accessToken` match on `Token`).
-     - Authorization schemes `Bearer` and `Basic` take a plain space and are recognized after
-       a key too: `auth: Bearer xyz` masks `xyz`, not the word `Bearer`. No other key takes a
-       plain space (`token expired` must not mask `expired`).
+     - Authorization schemes `Bearer` and `Basic` take a plain space, and only after a key:
+       `Authorization: Bearer xyz` masks `xyz`, not the word `Bearer`. Without a key they are
+       ordinary words (`basic mode`, `bearer token missing`) and nothing is masked. No key takes
+       a plain space (`token expired` must not mask `expired`).
      - Quoted values are masked inside the quotes, spaces and escaped quotes (`\"`) included.
        An unquoted value ends at whitespace, a quote, `,`, `;` or a closing bracket. An opening
-       quote without a closing one is masked to the end of the word (`token="<SECRET_1>`). An
+       quote without a closing one is masked to the end of the word (`token="<SECRET_1>`). A
+       quoted value never runs past a space and the next `key=`: then its closing quote counts
+       as missing, so the next secret is still found (`token="abc password="x"` masks both). An
        empty value and `null` hide nothing and stay (`errorCallbackToken=null`).
      - URL credentials: `http://bob:pw@example.com` becomes `http://<SECRET_1>@example.com`
        (user name and password together).
    - IPv4 with leading zeros (`192.168.001.001`): `ipaddress` rejects it, so it is checked again
      without the zeros and masked as the same address as `192.168.1.1`.
    - Not masked although valid: the unspecified address, `::` and `0.0.0.0` (never private;
-     `::` is also a separator in logs). Not e-mails: names whose "TLD" is a common file extension (`logo@2x.png`).
+     `::` is also a separator in logs). Not e-mails: names whose "TLD" is a common file
+     extension (`logo@2x.png`).
    - **Normalized values:** the same value written two ways gets one placeholder. E-mail:
      lowercase. MAC: lowercase with `:`. IPv4 and IPv6: `str(ipaddress.ip_address(...))`, so
      `2001:DB8:0:0:0:0:0:1` and `2001:db8::1` are one address. The redaction list keeps the first
-     original as it appeared. (Replaces the 2026-12-16 decision not to normalize MAC addresses.)
+     original as it appeared. (Replaces an earlier decision not to normalize MAC addresses.)
    - **Known limits, accepted** (tested as expected failures, see point 7):
      - masked although not private: a four-part version (`1.2.3.4`, a valid IPv4) and C++
        names made only of hex letters (`dead::beef`, a valid IPv6);
      - not masked: the rest of an unquoted value after a comma (`password=ab,cd` keeps `cd`;
        a trade-off for `password=x, user=y`); a 16-digit IMEISV after a space (matching 16
-       digits would mask ordinary ids); Cisco-style MACs (`0000.5e00.5301`, rare in Android).
+       digits would mask ordinary ids); Cisco-style MACs (`0000.5e00.5301`, rare in Android);
+       `Bearer xyz` with no key before it (the scheme alone is an ordinary word).
    - Not masked: bare hex or random-looking strings (stack-trace addresses, build hashes), phone
      numbers. See the open questions.
-3. **Placeholders:** `<KIND_N>` with KIND one of `SECRET`, `EMAIL`, `MAC`, `IPV6`, `IPV4`, `IMEI`.
+3. **Placeholders:** `<KIND_N>` with KIND one of `SECRET`, `EMAIL`, `IPV6`, `MAC`, `IPV4`, `IMEI`.
    Numbered per kind in order of first appearance; the same value gets the same placeholder in
-   the whole input, after normalization (point 2). One `Redactor` per input holds that state; it is still pure (no I/O, same
-   input gives the same output).
+   the whole input, after normalization (point 2). One `Redactor` per input holds that state; it
+   is still pure (no I/O, same input gives the same output).
 4. **Order:** the kinds above, in that order: most specific first. A value two patterns match
    (`token=192.0.2.10`) is masked once, by the first (`token=<SECRET_1>`). Placeholders are never
-   masked again.
+   masked again. IPV6 runs before MAC: in `2001:db8:aa:bb:cc:dd:ee:ff` the last six groups look
+   like a MAC, but the whole is one IPv6 (`ipaddress` never accepts a MAC: 6 groups, no `::`).
 5. **`--show-redacted`:** prints, locally only, each placeholder with its kind, original value and
    line numbers, so the user can check for false positives. The originals are never in the JSON
    report or in anything sent to the API. Without the flag only counts per kind are shown
@@ -307,7 +311,7 @@ values that must NOT be masked.
 
 ### Keyword redaction (planned, after the first version)
 
-Proposed 2026-12-16, not part of the MVP. Logs from real projects name vendors, products and
+Not part of the MVP. Logs from real projects name vendors, products and
 customers in tags, messages, package names and paths (`vehicle-hal-<vendor>`,
 `com.android.<vendor>.calendar`). No pattern can know these names; only the user can. The user
 gives keywords, grouped under an alias, and every match becomes that alias.
@@ -324,7 +328,7 @@ gives keywords, grouped under an alias, and every match becomes that alias.
   it is riskier. Possibly a warning for keywords shorter than 3-4 characters.
 - **Also the tag:** an exception to point 1. Keywords run on the tag, the message and the
   continuation text; the pattern kinds still run on message and continuation only.
-- **Runs last:** `SECRET → EMAIL → MAC → IPV6 → IPV4 → IMEI → KEYWORD`. If keywords ran first,
+- **Runs last:** `SECRET → EMAIL → IPV6 → MAC → IPV4 → IMEI → KEYWORD`. If keywords ran first,
   `john@acme.com` would become `john@<VENDOR_1>.com`, the e-mail pattern would no longer match,
   and `john` would leak. Run last, the whole address is already `<EMAIL_1>`.
 - **The list is itself sensitive:** it names the vendors. It never lives in this repository: a
@@ -369,9 +373,9 @@ Because another project will import the local modules:
 | # | Milestone | Status |
 |---|---|---|
 | 1 | **Parser** with tests on emulator logs, including continuation lines. | Core done, 11 tests green. Open: orphan lines before the first record, `02-29` without a year, blank lines (documented + tested). |
-| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done (2026-12-16): rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Window mode moved to milestone 4 (CLI preset). |
-| 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Next |
-| 4 | **Dry run end to end**: CLI wiring, window mode preset, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Planned |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Window mode moved to milestone 4 (CLI preset). |
+| 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; tests on the fixture, known limits as expected failures. Printing the list for `--show-redacted` is CLI work (milestone 4). |
+| 4 | **Dry run end to end**: CLI wiring, window mode preset, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Next |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Planned |
 | 6 | **Report** (Markdown and JSON). | Planned |
 | 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned |
@@ -389,15 +393,15 @@ validation do not stand between the local modules and the MCP server that needs 
 The local modules come first, because the `adb` MCP server depends on them; the API work is
 deliberately last and must not take time away from the MCP server.
 
-- **Until 2026-12-11:** finish the parser decisions and tests; filters on the rule model
+- **First (done):** finish the parser decisions and tests; filters on the rule model
   (built-in rules in code, no config loader); redaction, with tests on 2–3 emulator logs in
   `tests/fixtures/`. Only the local modules are needed by the MCP server. If everything does not
   fit, redaction moves first: the MCP server can start with parser and filters.
-- **Week of 2026-12-14:** logcat-digest is only used as a library by the MCP server. Changes
+- **Then:** logcat-digest is only used as a library by the MCP server. Changes
   here are limited to what that server needs (a stable public surface of the three modules).
-- **2026-12-18:** CLI wiring and `--dry-run`, the API call, `--json`, `--max-tokens-in`, first
-  `make eval` run with the result saved. If time runs out, the API part and evals move to the
-  following week; the local modules are not delayed for them.
+- **Next:** CLI wiring and `--dry-run`, the API call, `--json`, `--max-tokens-in`, first
+  `make eval` run with the result saved. If time runs out, the API part and evals move later;
+  the local modules are not delayed for them.
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)

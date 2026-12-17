@@ -90,6 +90,11 @@ def header_fields(record):
         ),
         pytest.param('token="unterminated', 'token="<SECRET_1>', id="secret-unterminated-quote"),
         pytest.param(
+            'token="abc password="hunter2"',
+            'token="<SECRET_1> password="<SECRET_2>"',
+            id="secret-unterminated-before-next-key",
+        ),
+        pytest.param(
             "https://u:p@example.com/?token=t",
             "https://<SECRET_1>@example.com/?token=<SECRET_2>",
             id="secret-url-credentials-and-query",
@@ -115,6 +120,9 @@ def header_fields(record):
         pytest.param("::ffff:192.0.2.1", "<IPV6_1>", id="ipv6-mapped-ipv4"),
         pytest.param("addr:fe80::1", "addr:<IPV6_1>", id="ipv6-after-colon"),
         pytest.param("fe80::1: timeout", "<IPV6_1>: timeout", id="ipv6-trailing-colon"),
+        # The last six groups look like a MAC: still one IPv6 (IPV6 runs before MAC).
+        pytest.param("2001:db8:aa:bb:cc:dd:ee:ff", "<IPV6_1>", id="ipv6-two-digit-groups"),
+        pytest.param("fe80::aa:bb:cc:dd:ee:ff", "<IPV6_1>", id="ipv6-compressed-two-digit-groups"),
         # IPV4
         pytest.param("to 192.0.2.10", "to <IPV4_1>", id="ipv4"),
         pytest.param("ip 192.0.2.10:8080.", "ip <IPV4_1>:8080.", id="ipv4-port-trailing-dot"),
@@ -163,6 +171,8 @@ def test_redact_masks_each_kind(text, expected):
         pytest.param("author=Jane", id="key-prefix-author"),
         pytest.param("oauth=1", id="key-suffix-oauth"),
         pytest.param("token expired at 10:00", id="key-followed-by-space"),
+        pytest.param("falling back to basic mode", id="scheme-word-basic"),
+        pytest.param("bearer token missing", id="scheme-word-bearer"),
         pytest.param('password=""', id="empty-quoted-value"),
         pytest.param("errorCallbackToken=null", id="null-value"),
         pytest.param("OAuth=x", id="key-after-uppercase"),
@@ -256,6 +266,7 @@ def test_one_value_written_two_ways_gets_one_placeholder(first, second, placehol
         pytest.param("password=ab,cd", "cd", id="comma-ends-an-unquoted-value"),
         pytest.param("IMEISV 0000000000000001", "0000000000000001", id="imeisv-16-digits"),
         pytest.param("0000.5e00.5301", "0000.5e00.5301", id="mac-dotted-quads"),
+        pytest.param("Bearer abc123.def456", "abc123.def456", id="bearer-without-key"),
     ],
 )
 def test_known_limit_leaks(text, leaked):
