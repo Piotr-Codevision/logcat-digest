@@ -94,7 +94,7 @@ what would be sent, and never calls the API (see "Dry run output").
 | `config.py` | _Planned after the first version._ Loads and validates a configuration file into rules and filter options; clear errors naming the offending rule. | file → rules + options |
 | `redact.py` | Best-effort masking of e-mails, IPv4/IPv6, MAC addresses, IMEI, and labelled secrets (tokens, keys, passwords, serials, SSIDs). Deterministic placeholders (e.g. `<IPV4_1>`) so the model can still tell values apart. Returns what was masked for `--show-redacted`. See "Redaction". | kept records → redacted copies + redaction list |
 | `llm.py` | Everything that talks to the API: model selection (`--model`, `LOGCAT_DIGEST_MODEL`, default cheapest), input token estimate, formatting the kept records into the text that is sent (shared with `--dry-run`, see "Dry run output"), the request with the system prompt, structured output, reading actual usage. API key only from `ANTHROPIC_API_KEY`; formatting and the estimate need neither the key nor the network. | redacted records → payload text → `Digest` + usage |
-| `schema.py` | The result contract shared by `llm.py`, `report.py` and evals: `Digest(summary, issues[], hypotheses[])`; each issue has severity, kind (crash / ANR / error / warning), component or tag, count, line numbers, short description. | — |
+| `schema.py` | The result contract shared by `llm.py`, `report.py` and evals: `Digest(summary, issues, hypotheses)`, the JSON schema sent to the API, and the checks that turn the model's JSON into a `Digest`. See "Result schema". | model JSON ↔ `Digest` |
 | `report.py` | Render a `Digest` as terminal Markdown, plus a footer with line reduction and token usage. JSON output is a direct dump of the schema. | `Digest` + stats → text |
 
 ## CLI behaviour
@@ -408,6 +408,45 @@ gives keywords, grouped under an alias, and every match becomes that alias.
   configuration file (milestone 8):
   `{"redact": {"keywords": [{"alias": "VENDOR_1", "words": ["acme", "acmecorp"]}]}}`.
 
+## Result schema
+
+`schema.py` holds the contract between the model, the report and the evals. It follows "Honest
+output" (see "Design assumptions"): facts with line numbers, guesses kept apart.
+
+1. **Shape:**
+   - `Digest`: `summary` (required, a few sentences), `issues`, `hypotheses`. Zero issues is
+     valid (a clean log).
+   - `Issue`: `severity`, `kind`, `component` (tag or package), `count` (occurrences, at least
+     1), `line_numbers`, `description` (short).
+   - `Hypothesis`: `statement` and `line_numbers`. An empty list marks a guess without evidence in
+     the log; a guess that cites lines can be checked.
+   - Frozen dataclasses with tuples, like `redact.Redaction`.
+2. **Severity:** `critical`, `major`, `minor`: impact, not the log level (one `W` line can matter
+   more than many `E` lines). Three levels keep the model's labels consistent between runs.
+3. **Kind:** `crash`, `anr`, `error`, `warning`, `other`. `other` covers what fits none (a boot
+   loop, a tombstone), so the model is never forced into a wrong label.
+4. **Order:** code sorts the issues by severity (stable: the model's order stays within a
+   severity), so "ordered by severity" always holds and is tested.
+5. **Line numbers:** ints, the first line of each piece of evidence, as the model sees them in the
+   payload (`479: ...`). Ranges are built by the report. `llm.py` checks them against the lines
+   that were actually sent, so a made-up number is caught.
+6. **Constants:** `SEVERITIES` (most severe first, also the sort order) and `ISSUE_KINDS` are
+   tuples, like `rules.LEVELS`. The JSON schema's `enum` lists are built from them, so the two
+   cannot drift.
+7. **Structured output:** the API gets `DIGEST_JSON_SCHEMA` in
+   `output_config={"format": {"type": "json_schema", "schema": ...}}` and returns JSON that
+   matches it. Forced tool calls are not used (newer models reject them). The SDK's `parse()`
+   helper needs Pydantic models; the standard library is enough here, so no new dependency. The
+   schema uses only basic keywords (`type`, `properties`, `required`, `enum`, `items`,
+   `additionalProperties: false`); limits such as `count >= 1` are checked in code and lengths
+   are asked for in the prompt.
+8. **Validation:** `digest_from_dict()` checks the parsed JSON again, so the parser can be tested
+   with hand-written dicts and a broken answer fails with a clear message that names the field
+   (`issues[2].severity: 'high' not in (...)`), never deep inside the report.
+9. **JSON output:** `digest_to_dict()` gives the `--json` form: `"version": 1` plus the digest.
+   The version is added by code, never asked from the model. An unknown version is an error for
+   readers, as for the configuration file.
+
 ## Non-functional requirements
 
 - Python ≥ 3.11, standard library first; the only runtime dependency is `anthropic`.
@@ -499,7 +538,8 @@ deliberately last and must not take time away from the MCP server.
   or the API's token-counting endpoint, which needs the key and the network. Decide with
   milestone 5.
 - Repeat collapsing: exact duplicates only, or normalized (numbers/hex masked) near-duplicates?
-- Structured output: forced tool call with a JSON schema vs JSON-in-prompt with validation.
+- Structured output: decided. Structured outputs with a JSON schema, checked again in code (see
+  "Result schema").
 - Line numbers after collapsing and redaction: decided. Line numbers are the record identity and
   never change (see "Rule-based filtering" and "Redaction").
 - Redaction after version 1: URL query values, file paths with user names, phone numbers, bare
