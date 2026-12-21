@@ -112,8 +112,10 @@ what would be sent, and never calls the API (see "Dry run output").
   - Year: `threadtime` has none. The CLI uses the same year as the parser, so the arguments and
     the records always compare. A log crossing New Year is not supported in v1 (see the open
     questions).
-  - Checked by an argparse `type=` function before any work, with the format in the message
-    (`--since: expected MM-DD HH:MM:SS, got '12/04 10:15'`). `since` must be before `until`.
+  - The format is checked by an argparse `type=` function before any work, with the format in
+    the message (`--since: expected MM-DD HH:MM:SS, got '12/04 10:15'`). argparse gives that
+    function only the text, not the year, so `main()` converts the values to datetimes once the
+    year is decided (`cli.parse_time`). `since` must be before `until`.
 - Mode: by default, everything that passes `--level`, `--tag` and the time window is sent, plus
   the blocks the rules select (see "Behaviour", point 2). Window mode (`--window`, name to be
   decided) is a preset of the same filter: a time window, no tag filter. Both modes go through
