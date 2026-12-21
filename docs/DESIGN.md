@@ -50,7 +50,8 @@ In scope for the first version:
 - `--dry-run`, `--show-redacted`, `--max-tokens-in`, `--level`, `--tag`, `--since`, `--until`,
   `--model`.
 - Rule-based filtering with built-in rules (crash, ANR, tombstone, boot loop) defined in code, and
-  a window mode for "summarize this time span" when nothing in particular is suspected.
+  summarizing a time span when nothing in particular is suspected (a time window without a tag
+  filter, see "Summarizing a time span"; no separate mode).
 - Unit tests without the API; evals against the real API run deliberately via `make eval`.
 
 Planned right after the first version (see milestones), not part of it:
@@ -116,10 +117,10 @@ what would be sent, and never calls the API (see "Dry run output").
     the message (`--since: expected MM-DD HH:MM:SS, got '12/04 10:15'`). argparse gives that
     function only the text, not the year, so `main()` converts the values to datetimes once the
     year is decided (`cli.parse_time`). `since` must be before `until`.
-- Mode: by default, everything that passes `--level`, `--tag` and the time window is sent, plus
-  the blocks the rules select (see "Behaviour", point 2). Window mode (`--window`, name to be
-  decided) is a preset of the same filter: a time window, no tag filter. Both modes go through
-  redaction and the token budget.
+- Mode: there is one. Everything that passes `--level`, `--tag` and the time window is sent,
+  plus the blocks the rules select (see "Behaviour", point 2). Summarizing a time span is the same
+  filter with a time window and no `--tag` (see "Summarizing a time span"). Everything goes
+  through redaction and the token budget.
 - Before any API call: lines before/after filtering and the token estimate are shown.
 - Estimate above `--max-tokens-in`: stop and ask (interactive) or fail (non-interactive), never send silently.
 - Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget
@@ -159,8 +160,12 @@ what would be sent, and never calls the API (see "Dry run output").
    ```
 5. **Token estimate:** offline only (characters / 4, system prompt included), always marked `~`
    and "estimate". Whether a real run counts exactly is decided with milestone 5.
-6. **Over budget:** everything is still printed, plus `over budget: ~24,800 > 20,000`; exit code
-   `3`, like a real run.
+6. **Over budget:** everything is still printed, plus two lines; exit code `3`, like a real run:
+
+   ```
+   over budget: ~24,800 > 20,000
+   to reduce it: narrow --since/--until, raise --level, add --tag, or raise --max-tokens-in
+   ```
 7. **`--dry-run --json`:** a usage error in v1 (exit code `2`, "not supported yet"); the JSON
    output is the digest's format, a dry-run JSON shape can be added later.
 
@@ -244,15 +249,22 @@ Built-in rules, shipped in `rules.py`:
    the trigger's thread is over. Without it, the ANR in the first eval case ran on to an
    unrelated line of the same thread 25 lines later (59 records instead of 33).
 
-### Window mode
+### Summarizing a time span
 
-For "summarize 10:00–10:30" without a suspected phrase: apply `--since`/`--until` and `--level`,
-collapse repeats, then send everything that is left. The filter has no separate mode for this:
-with no tag filter, the normal filter already does it, so window mode is a CLI preset. Built-in rules still mark their blocks
-(`always_keep`), so a crash in the window is never lost. This mode has no upper bound on size, so
-the token budget is the safeguard: above `--max-tokens-in` the run stops and says how many tokens
-the window needs and which options (narrower window, higher level, a tag) would reduce it. It
-does not truncate silently, and chunking is out of scope.
+For "summarize 10:00–10:30" without a suspected phrase: give `--since`/`--until` and no `--tag`.
+The normal filter then keeps the window at `--level`, collapses repeats and sends everything that
+is left; built-in rules still mark their blocks (`always_keep`), so a crash in the window is never
+lost. There is no separate mode or flag: it is a way of using the options, not a feature. The
+default level stays `W`; a summary of a span usually wants the informational lines too:
+
+```
+logcat-digest log.txt --since "12-04 10:00:00" --until "12-04 10:30:00" --level I
+```
+
+A window has no upper bound on size, so the token budget is the safeguard: above
+`--max-tokens-in` the run stops, says how many tokens are needed and which options would reduce
+them (see "Dry run output", point 6). It does not truncate silently, and chunking is out of
+scope. A `--window` flag is added only if evals show the same option set typed again and again.
 
 ### Configuration file (after the first version)
 
@@ -428,10 +440,10 @@ Because another project will import the local modules:
 | # | Milestone | Status |
 |---|---|---|
 | 1 | **Parser** with tests on emulator logs, including continuation lines. | Core done, 11 tests green. Open: orphan lines before the first record, `02-29` without a year, blank lines (documented + tested). |
-| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Window mode moved to milestone 4 (CLI preset). |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Summarizing a time span needs no separate mode (see "Summarizing a time span"). |
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; tests on the fixture, known limits as expected failures. Printing the list for `--show-redacted` is CLI work (milestone 4). |
-| 4 | **Dry run end to end**: CLI wiring, window mode preset, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Next |
-| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Planned |
+| 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin read with broken bytes replaced; tested without an API key. No window mode: a time window without a tag does it. |
+| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Next |
 | 6 | **Report** (Markdown and JSON). | Planned |
 | 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
@@ -454,8 +466,8 @@ deliberately last and must not take time away from the MCP server.
   fit, redaction moves first: the MCP server can start with parser and filters.
 - **Then:** logcat-digest is only used as a library by the MCP server. Changes
   here are limited to what that server needs (a stable public surface of the three modules).
-- **Next:** CLI wiring and `--dry-run`, the API call, `--json`, `--max-tokens-in`, first
-  `make eval` run with the result saved. If time runs out, the API part and evals move later;
+- **Next:** the API call, `--json`, the budget check of a real run, first `make eval` run with
+  the result saved (CLI wiring and `--dry-run` are done). If time runs out, the API part and evals move later;
   the local modules are not delayed for them.
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
@@ -475,8 +487,9 @@ deliberately last and must not take time away from the MCP server.
 5. No fake e-mail, IP or key from the redaction fixture appears in the request payload (tested).
 6. On the first eval case, the built-in `anr` rule keeps the whole ANR block (header through the
    end of the report) even with `--level E` and a narrow tag filter (tested).
-7. Window mode on a time span of the eval case returns the same critical blocks as rule mode, and
-   stops with a clear message, not truncation, when the window exceeds `--max-tokens-in`.
+7. A time window without a tag on the eval case returns the same critical blocks as a run with
+   the rules alone, and stops with a clear message, not truncation, when the window exceeds
+   `--max-tokens-in`.
 8. A rule that fails to match is visible: the stats list every rule with its hit count, including
    zero.
 
@@ -514,6 +527,4 @@ deliberately last and must not take time away from the MCP server.
 - A log that crosses New Year (`12-31` → `01-01`): the parser gives both dates the same year,
   so January sorts before December and a time window across midnight is wrong. Possible fix:
   add a year when the month goes down. Not in v1.
-- Window mode trigger (a CLI preset, see "Window mode"): separate flag, or implied by
-  `--since`/`--until` without a tag filter? Its own default level?
 - Substring vs regex in `match`: is plain substring plus an explicit `regex: true` enough?

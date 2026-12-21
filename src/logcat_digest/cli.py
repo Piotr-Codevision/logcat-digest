@@ -1,19 +1,24 @@
-"""Command-line interface.
+"""Command-line interface: arguments, the pipeline run, output streams and exit codes.
 
-Only the interface is defined here. The pipeline (parse -> filter -> redact -> LLM -> report)
-is still to be implemented.
+The pipeline is parse -> filter -> redact -> LLM -> report. --dry-run runs it up to the payload
+and shows what would be sent, with no API call; the real run (LLM and report) comes with
+milestone 5. No business logic here: each stage lives in its own module.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 from collections import Counter
 from datetime import datetime, timedelta
 
 from logcat_digest import __version__
-from logcat_digest.filters import FilterStats
-from logcat_digest.redact import KINDS, Redaction
+from logcat_digest.filters import FilterOptions, FilterStats, filter_records
+from logcat_digest.llm import SYSTEM_PROMPT, estimate_tokens, format_records
+from logcat_digest.parser import parse_lines
+from logcat_digest.redact import KINDS, Redaction, redact_records
+from logcat_digest.rules import BUILTIN_RULES
 
 # Names of the redaction kinds as the user reads them in the summary and the --show-redacted list.
 KIND_LABELS = {
@@ -186,32 +191,64 @@ def format_redactions(redactions: list[Redaction]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # TODO: the dry run (DESIGN.md, "Dry run output"). No API call, no API key needed.
-    #   1. Keep the parser: parser = build_parser(); args = parser.parse_args(argv).
-    #      parser.error("...") prints the usage and exits with code 2 (a SystemExit).
-    #   2. If args.dry_run and args.json: parser.error("--dry-run with --json is not supported
-    #      yet").
-    #   3. If not args.dry_run: keep the current "not implemented yet" message and return 2
-    #      (the real run is milestone 5).
-    #   4. year = datetime.now().year: decided ONCE here, used in steps 5 and 6.
-    #   5. since/until: parse_time(args.since, year) and parse_time(args.until, year, end=True),
-    #      each only if given, else None. If both are given and since >= until:
-    #      parser.error("--since must be before --until").
-    #   6. Read and parse: args.input == "-" -> parse_lines(sys.stdin, year=year); otherwise
-    #      with open(args.input, encoding="utf-8", errors="replace") as f: parse_lines(f, ...).
-    #      errors="replace" keeps a bad byte from stopping the run. On OSError (missing file,
-    #      no permission): print f"logcat-digest: error: {e}" to stderr and return 1.
-    #   7. options = FilterOptions(min_level=args.level, tags=tuple(args.tag), since=since,
-    #      until=until); filtered = filter_records(records, BUILTIN_RULES, options).
-    #   8. redacted = redact_records(filtered.records).
-    #   9. payload = format_records(redacted.records); print(payload, end="") to stdout. Nothing
-    #      else goes to stdout.
-    #  10. tokens = estimate_tokens(SYSTEM_PROMPT + payload). model = args.model or "default"
-    #      for now (model selection comes with milestone 5).
-    #  11. To stderr: format_summary(...); with args.show_redacted also format_redactions(...).
-    #      Use print(text, end="", file=sys.stderr).
-    #  12. If tokens > args.max_tokens_in: print f"over budget: ~{tokens:,} > {max:,}" to stderr
-    #      and return 3. Otherwise return 0.
-    build_parser().parse_args(argv)
-    print("logcat-digest: not implemented yet", file=sys.stderr)
-    return 2
+    """Run the CLI; returns the exit code: 0 ok, 1 runtime error, 2 usage error, 3 over budget.
+
+    Only --dry-run is implemented (DESIGN.md, "Dry run output"): no API call, no API key needed.
+    stdout gets the payload and nothing else; the summary and --show-redacted go to stderr.
+    """
+    parser = build_parser()
+    args = parser.parse_args(argv)  # a bad argument: argparse prints the usage, exits with 2
+
+    if args.dry_run and args.json:
+        parser.error("--dry-run with --json is not supported yet")
+    if not args.dry_run:
+        print("logcat-digest: only --dry-run is implemented yet", file=sys.stderr)
+        return 2
+
+    year = datetime.now().year  # decided once: the records and --since/--until share it
+    since = parse_time(args.since, year) if args.since else None
+    until = parse_time(args.until, year, end=True) if args.until else None
+    if since is not None and until is not None and since >= until:
+        parser.error("--since must be before --until")
+
+    # errors="replace": a broken byte becomes "\ufffd" instead of stopping the whole run.
+    # OSError covers a missing file, a directory and no permission; the message names the file.
+    try:
+        if args.input == "-":
+            # The same decoding as for a file. A wrapped stdin (e.g. in tests) is left as is.
+            if isinstance(sys.stdin, io.TextIOWrapper):
+                sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+            records = parse_lines(sys.stdin, year=year)
+        else:
+            with open(args.input, encoding="utf-8", errors="replace") as f:
+                records = parse_lines(f, year=year)
+    except OSError as e:
+        print(f"logcat-digest: error: {e}", file=sys.stderr)
+        return 1
+
+    options = FilterOptions(min_level=args.level, tags=tuple(args.tag), since=since, until=until)
+    filtered = filter_records(records, BUILTIN_RULES, options)
+
+    redacted = redact_records(filtered.records)
+
+    payload = format_records(redacted.records)
+    print(payload, end="")
+
+    tokens = estimate_tokens(SYSTEM_PROMPT + payload)
+    model = args.model or "default"  # model selection comes with milestone 5
+
+    summary = format_summary(filtered.stats, redacted.redactions, tokens, args.max_tokens_in, model)
+    print(summary, end="", file=sys.stderr)
+    if args.show_redacted:  # holds the originals: stderr only, never in a saved payload
+        print(format_redactions(redacted.redactions), end="", file=sys.stderr)
+
+    if tokens > args.max_tokens_in:
+        print(f"over budget: ~{tokens:,} > {args.max_tokens_in:,}", file=sys.stderr)
+        print(
+            "to reduce it: narrow --since/--until, raise --level, add --tag, "
+            "or raise --max-tokens-in",
+            file=sys.stderr,
+        )
+        return 3
+
+    return 0

@@ -1,9 +1,6 @@
-"""Tests for the CLI interface. Unit tests never call the API.
+"""Tests for the CLI interface. Unit tests never call the API."""
 
-Tests marked `todo` cover functions that are not implemented yet and are skipped; remove the
-marker when you start on one.
-"""
-
+import io
 from datetime import datetime
 
 import pytest
@@ -18,8 +15,6 @@ from logcat_digest.cli import (
 )
 from logcat_digest.filters import FilterStats
 from logcat_digest.redact import Redaction
-
-todo = pytest.mark.skip(reason="not implemented yet")
 
 
 def test_version(capsys):
@@ -177,56 +172,101 @@ def test_format_redactions_on_empty_input():
 
 
 # --- main --dry-run ---
-# These run main() on a small log in tmp_path. monkeypatch.delenv("ANTHROPIC_API_KEY",
-# raising=False) proves the dry run needs no key.
+
+# Made-up lines: an error with an e-mail (kept, redacted) and an info line (dropped by the
+# default level W).
+DRY_RUN_LOG = """\
+12-04 10:00:00.000   100   100 E Acme: login failed for user@example.com
+12-04 10:00:05.000   100   100 I Acme: heartbeat
+12-04 10:00:09.000   100   100 E Acme: retry failed
+"""
 
 
-@todo
-def test_dry_run_prints_only_the_payload_on_stdout(tmp_path, monkeypatch, capsys):
-    # TODO:
-    #   1. Write a few made-up threadtime lines (one E line with an e-mail, one I line) to
-    #      tmp_path / "log.txt".
-    #   2. assert main([str(path), "--dry-run"]) == 0
-    #   3. out, err = capsys.readouterr()
-    #   4. out: only the E line, numbered, with <EMAIL_1> instead of the e-mail; compare it to
-    #      format_records(...) or to the expected text.
-    #   5. err: starts with "dry run:" and has "nothing was sent".
-    ...
+@pytest.fixture
+def log_path(tmp_path, monkeypatch):
+    """DRY_RUN_LOG in a file, with no API key in the environment: the dry run needs none."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    path = tmp_path / "log.txt"
+    path.write_text(DRY_RUN_LOG, encoding="utf-8")
+    return str(path)
 
 
-@todo
-def test_dry_run_keeps_originals_off_stdout(tmp_path, monkeypatch, capsys):
-    # TODO: with --show-redacted the original e-mail is in err, never in out.
-    ...
+def test_dry_run_prints_only_the_payload_on_stdout(log_path, capsys):
+    assert main([log_path, "--dry-run"]) == 0
+
+    out, err = capsys.readouterr()
+    assert out == (
+        "1: 12-04 10:00:00.000   100   100 E Acme: login failed for <EMAIL_1>\n"
+        "3: 12-04 10:00:09.000   100   100 E Acme: retry failed\n"
+    )
+    assert err.splitlines()[0] == "dry run:  nothing was sent"
+    assert "redacted: 1 e-mail" in err
 
 
-@todo
-def test_dry_run_over_budget_exits_3(tmp_path, monkeypatch, capsys):
-    # TODO: --max-tokens-in 1 -> exit code 3; the payload is still on stdout and err has
-    #   "over budget".
-    ...
+def test_dry_run_keeps_originals_off_stdout(log_path, capsys):
+    assert main([log_path, "--dry-run", "--show-redacted"]) == 0
+
+    out, err = capsys.readouterr()
+    assert "user@example.com" in err
+    assert "user@example.com" not in out
 
 
-@todo
+def test_dry_run_applies_the_time_window(log_path, capsys):
+    # --until includes the second given: 10:00:00 keeps line 1 only. This also needs the records
+    # and the arguments to share one year, or nothing would be in the window.
+    assert main([log_path, "--dry-run", "--until", "12-04 10:00:00"]) == 0
+
+    out, _ = capsys.readouterr()
+    assert [line.split(":")[0] for line in out.splitlines()] == ["1"]
+
+
+def test_dry_run_over_budget_exits_3(log_path, capsys):
+    # Everything is still printed, so the user can see what made it too big.
+    assert main([log_path, "--dry-run", "--max-tokens-in", "1"]) == 3
+
+    out, err = capsys.readouterr()
+    assert out.startswith("1: ")
+    *_, over, hint = err.splitlines()
+    assert over.startswith("over budget: ~") and over.endswith(" > 1")
+    assert hint.startswith("to reduce it:")
+
+
 @pytest.mark.parametrize(
     "argv",
     [
-        pytest.param(["--dry-run", "--json"], id="dry-run-with-json"),
+        pytest.param(["--json"], id="dry-run-with-json"),
         pytest.param(
             ["--since", "12-04 10:30:00", "--until", "12-04 10:00:00"],
             id="since-after-until",
         ),
     ],
 )
-def test_dry_run_usage_errors_exit_2(argv, monkeypatch, capsys):
-    # TODO: with pytest.raises(SystemExit) as exc: main(["--dry-run", *argv]) (a duplicate
-    #   --dry-run is harmless); assert exc.value.code == 2. No input is read: parser.error stops
-    #   first, so no file is needed.
-    ...
+def test_dry_run_usage_errors_exit_2(argv, capsys):
+    # parser.error stops before any input is read, so no file is needed.
+    with pytest.raises(SystemExit) as exc:
+        main(["--dry-run", *argv])
+    assert exc.value.code == 2
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "error:" in err
 
 
-@todo
+def test_dry_run_reads_stdin_with_a_broken_byte(monkeypatch, capsys):
+    # "-" (the default) reads stdin; a byte that is not UTF-8 is replaced, not a crash.
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    data = b"12-04 10:00:00.000   100   100 E Acme: bad \xff byte\n"
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(data), encoding="ascii"))
+
+    assert main(["--dry-run"]) == 0
+
+    out, _ = capsys.readouterr()
+    assert out == "1: 12-04 10:00:00.000   100   100 E Acme: bad \ufffd byte\n"
+
+
 def test_dry_run_missing_file_exits_1(tmp_path, capsys):
-    # TODO: main([str(tmp_path / "missing.log"), "--dry-run"]) == 1, and err starts with
-    #   "logcat-digest: error:".
-    ...
+    assert main([str(tmp_path / "missing.log"), "--dry-run"]) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith("logcat-digest: error:")

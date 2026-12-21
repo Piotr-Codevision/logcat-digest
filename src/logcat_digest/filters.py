@@ -27,13 +27,12 @@ class FilterOptions:
     min_level: str = "W"
     tags: tuple[str, ...] = ()
     # The time window is half-open: since <= timestamp < until (like range()); None = no bound.
-    # TODO: `since`/`until` are datetimes built by the caller. threadtime has no year, so the
-    #   year comes from the same value that was given to parse_lines(); document that here once
-    #   you know how cli.py passes it.
+    # threadtime has no year: the caller builds since/until with the same year it gave to
+    # parse_lines() (cli.main decides it once), so records and bounds always compare correctly.
     since: datetime | None = None
     until: datetime | None = None
-    # There is no window-mode switch here: window mode is a CLI preset (a time window, no tags),
-    # see DESIGN.md, "Window mode".
+    # There is no window mode: a time window without tags does it (DESIGN.md, "Summarizing a time
+    # span").
 
 
 @dataclass(frozen=True)
