@@ -9,7 +9,13 @@ from datetime import datetime
 import pytest
 
 from logcat_digest import __version__
-from logcat_digest.cli import build_parser, format_summary, main, parse_time
+from logcat_digest.cli import (
+    build_parser,
+    format_redactions,
+    format_summary,
+    main,
+    parse_time,
+)
 from logcat_digest.filters import FilterStats
 from logcat_digest.redact import Redaction
 
@@ -150,11 +156,24 @@ def test_format_summary_without_redactions_or_input():
     ]
 
 
-@todo
 def test_format_redactions_lists_each_value_with_its_lines():
-    # TODO: one Redaction with line_numbers=(3, 7) -> its line has the placeholder, "e-mail",
-    #   the original and "3, 7"; an empty list -> "".
-    ...
+    # Values of different lengths, so each column needs padding. Not in KINDS order: the list
+    # keeps the order it was given (redactions() already sorts by kind, then number).
+    redactions = [
+        Redaction("<IPV4_10>", "IPV4", "10.0.0.1", line_numbers=(12,)),
+        Redaction("<EMAIL_1>", "EMAIL", "user@example.com", line_numbers=(3, 7)),
+        Redaction("<SECRET_1>", "SECRET", "made-up-token", line_numbers=(42,)),
+    ]
+
+    assert format_redactions(redactions).splitlines() == [
+        "<IPV4_10>   IPv4    10.0.0.1          lines 12",
+        "<EMAIL_1>   e-mail  user@example.com  lines 3, 7",
+        "<SECRET_1>  secret  made-up-token     lines 42",
+    ]
+
+
+def test_format_redactions_on_empty_input():
+    assert format_redactions([]) == ""
 
 
 # --- main --dry-run ---

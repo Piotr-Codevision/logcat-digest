@@ -164,14 +164,25 @@ def format_summary(
 def format_redactions(redactions: list[Redaction]) -> str:
     """The --show-redacted list for stderr: one value per line, in the order of the list.
 
-    Example: "<EMAIL_1>  e-mail  john@example.com  lines 3, 7". Holds the originals: stderr only.
-    Every line ends with "\\n"; an empty list gives "".
+    Each column is padded to its longest value. Example:
+        <EMAIL_1>   e-mail  user@example.com  lines 3, 7
+        <SECRET_1>  secret  made-up-token     lines 42
+
+    Holds the originals: stderr only. Every line ends with "\\n"; an empty list gives "".
     """
-    # TODO:
-    #   1. For each r: the placeholder, KIND_LABELS[r.kind], r.original, and the line numbers
-    #      joined with ", " (they are ints: ", ".join(map(str, r.line_numbers))).
-    #   2. Return the lines joined the same way as format_summary.
-    raise NotImplementedError
+    # Each column padded to its longest value; default=0 keeps max() working on an empty list.
+    placeholder_width = max((len(r.placeholder) for r in redactions), default=0)
+    label_width = max((len(KIND_LABELS[r.kind]) for r in redactions), default=0)
+    original_width = max((len(r.original) for r in redactions), default=0)
+
+    lines: list[str] = []
+    for r in redactions:
+        line_numbers = ", ".join(map(str, r.line_numbers))
+        lines.append(
+            f"{r.placeholder:<{placeholder_width}}  {KIND_LABELS[r.kind]:<{label_width}}  "
+            f"{r.original:<{original_width}}  lines {line_numbers}"
+        )
+    return "".join(line + "\n" for line in lines)
 
 
 def main(argv: list[str] | None = None) -> int:
