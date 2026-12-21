@@ -151,10 +151,10 @@ what would be sent, and never calls the API (see "Dry run output").
    the model name. Example:
 
    ```
-   dry run: nothing was sent
+   dry run:  nothing was sent
    lines:    611 -> 74 (-88%)
    rules:    crash 0 hits; anr 1 hit, 31 lines; tombstone 0 hits; boot-loop 0 hits
-   redacted: 2 IPv4, 1 e-mail, 1 secret
+   redacted: 1 secret, 1 e-mail, 2 IPv4
    tokens:   ~2,150 of 20,000 (estimate; model <model id>)
    ```
 5. **Token estimate:** offline only (characters / 4, system prompt included), always marked `~`

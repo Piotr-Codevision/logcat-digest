@@ -8,9 +8,22 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
 from datetime import datetime, timedelta
 
 from logcat_digest import __version__
+from logcat_digest.filters import FilterStats
+from logcat_digest.redact import KINDS, Redaction
+
+# Names of the redaction kinds as the user reads them in the summary and the --show-redacted list.
+KIND_LABELS = {
+    "SECRET": "secret",
+    "EMAIL": "e-mail",
+    "IPV6": "IPv6",
+    "MAC": "MAC",
+    "IPV4": "IPv4",
+    "IMEI": "IMEI",
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -97,20 +110,97 @@ def check_time_arg(value: str) -> str:
     return value
 
 
+def format_summary(
+    stats: FilterStats,
+    redactions: list[Redaction],
+    tokens: int,
+    max_tokens: int,
+    model: str,
+) -> str:
+    """The dry-run summary for stderr (DESIGN.md, "Dry run output", point 4).
+
+    Example:
+        dry run:  nothing was sent
+        lines:    611 -> 74 (-88%)
+        rules:    crash 0 hits; anr 1 hit, 31 lines; tombstone 0 hits; boot-loop 0 hits
+        redacted: 1 secret, 1 e-mail, 2 IPv4
+        tokens:   ~2,150 of 20,000 (estimate; model <model id>)
+
+    Every label is padded to the same width, so the values start in one column. Every line
+    ends with "\\n".
+    """
+    rows: list[tuple[str, str]] = [("dry run:", "nothing was sent")]
+
+    text = f"{stats.lines_before} -> {stats.lines_after}"
+    if stats.lines_before:  # an empty log has no percent: no division by zero
+        change = round((stats.lines_after - stats.lines_before) * 100 / stats.lines_before)
+        text += f" ({change}%)"
+    rows.append(("lines:", text))
+
+    # Every rule, zero hits included, so a broken rule is visible. A rule can have hits but
+    # 0 lines: its block was dropped later by the time window.
+    parts: list[str] = []
+    for name, hits in stats.rule_hits.items():
+        part = f"{name} {hits} {'hit' if hits == 1 else 'hits'}"
+        if hits:
+            part += f", {stats.rule_lines[name]} lines"
+        parts.append(part)
+    rows.append(("rules:", "; ".join(parts) or "none"))
+
+    # One Redaction is one distinct value: "2 IPv4" means two different addresses. KINDS gives
+    # a fixed order, whatever order the values appeared in.
+    counts = Counter(r.kind for r in redactions)
+    parts = [f"{counts[kind]} {KIND_LABELS[kind]}" for kind in KINDS if counts[kind]]
+    rows.append(("redacted:", ", ".join(parts) or "nothing"))
+
+    # ":," adds the thousands separator: 2,150.
+    rows.append(("tokens:", f"~{tokens:,} of {max_tokens:,} (estimate; model {model})"))
+
+    # The longest label plus one space: a new or renamed row keeps the column aligned.
+    width = max(len(label) for label, _ in rows) + 1
+    return "".join(f"{label:<{width}}{text}\n" for label, text in rows)
+
+
+def format_redactions(redactions: list[Redaction]) -> str:
+    """The --show-redacted list for stderr: one value per line, in the order of the list.
+
+    Example: "<EMAIL_1>  e-mail  john@example.com  lines 3, 7". Holds the originals: stderr only.
+    Every line ends with "\\n"; an empty list gives "".
+    """
+    # TODO:
+    #   1. For each r: the placeholder, KIND_LABELS[r.kind], r.original, and the line numbers
+    #      joined with ", " (they are ints: ", ".join(map(str, r.line_numbers))).
+    #   2. Return the lines joined the same way as format_summary.
+    raise NotImplementedError
+
+
 def main(argv: list[str] | None = None) -> int:
-    # TODO: the dry run (DESIGN.md, "Dry run output"), no API call and no key needed:
-    #   - --dry-run with --json: usage error, exit 2 ("not supported yet");
-    #   - year = datetime.now().year, decided ONCE and passed to parse_lines(..., year=year) and
-    #     to parse_time(): records and time arguments then always use the same year;
-    #   - since = parse_time(args.since, year), until = parse_time(args.until, year, end=True)
-    #     (each only if given); since >= until -> parser.error("--since must be before --until")
-    #     (exit 2);
-    #   - read the input -> parse_lines -> filter_records -> redact_records;
-    #   - stdout: llm.format_records(...) only;
-    #   - stderr: the summary (nothing sent; lines before -> after and %; every rule with hits and
-    #     lines; redaction counts per kind; the token estimate of SYSTEM_PROMPT + payload against
-    #     --max-tokens-in, with the model), and with --show-redacted the redaction list;
-    #   - over budget: one more line on stderr, exit 3; otherwise exit 0.
+    # TODO: the dry run (DESIGN.md, "Dry run output"). No API call, no API key needed.
+    #   1. Keep the parser: parser = build_parser(); args = parser.parse_args(argv).
+    #      parser.error("...") prints the usage and exits with code 2 (a SystemExit).
+    #   2. If args.dry_run and args.json: parser.error("--dry-run with --json is not supported
+    #      yet").
+    #   3. If not args.dry_run: keep the current "not implemented yet" message and return 2
+    #      (the real run is milestone 5).
+    #   4. year = datetime.now().year: decided ONCE here, used in steps 5 and 6.
+    #   5. since/until: parse_time(args.since, year) and parse_time(args.until, year, end=True),
+    #      each only if given, else None. If both are given and since >= until:
+    #      parser.error("--since must be before --until").
+    #   6. Read and parse: args.input == "-" -> parse_lines(sys.stdin, year=year); otherwise
+    #      with open(args.input, encoding="utf-8", errors="replace") as f: parse_lines(f, ...).
+    #      errors="replace" keeps a bad byte from stopping the run. On OSError (missing file,
+    #      no permission): print f"logcat-digest: error: {e}" to stderr and return 1.
+    #   7. options = FilterOptions(min_level=args.level, tags=tuple(args.tag), since=since,
+    #      until=until); filtered = filter_records(records, BUILTIN_RULES, options).
+    #   8. redacted = redact_records(filtered.records).
+    #   9. payload = format_records(redacted.records); print(payload, end="") to stdout. Nothing
+    #      else goes to stdout.
+    #  10. tokens = estimate_tokens(SYSTEM_PROMPT + payload). model = args.model or "default"
+    #      for now (model selection comes with milestone 5).
+    #  11. To stderr: format_summary(...); with args.show_redacted also format_redactions(...).
+    #      Use print(text, end="", file=sys.stderr).
+    #  12. If tokens > args.max_tokens_in: print f"over budget: ~{tokens:,} > {max:,}" to stderr
+    #      and return 3. Otherwise return 0.
     build_parser().parse_args(argv)
     print("logcat-digest: not implemented yet", file=sys.stderr)
     return 2
