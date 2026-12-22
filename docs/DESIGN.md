@@ -159,7 +159,11 @@ what would be sent, and never calls the API (see "Dry run output").
    tokens:   ~2,150 of 20,000 (estimate; model <model id>)
    ```
 5. **Token estimate:** offline only (characters / 4, system prompt included), always marked `~`
-   and "estimate". Whether a real run counts exactly is decided with milestone 5.
+   and "estimate". A real run uses the same estimate for its budget check: no token-counting
+   call, which would need the key and the network before anything is decided, and cost an extra
+   request. The dry run and the real run therefore stop at the same point. The actual usage
+   printed after the call shows how far off the estimate was; if it is often too low, the
+   factor is changed, not the method.
 6. **Over budget:** everything is still printed, plus two lines; exit code `3`, like a real run:
 
    ```
@@ -534,9 +538,8 @@ deliberately last and must not take time away from the MCP server.
 
 ## Open design questions (for brainstorming)
 
-- Token estimate in a real run: the offline heuristic (as in `--dry-run`, see "Dry run output")
-  or the API's token-counting endpoint, which needs the key and the network. Decide with
-  milestone 5.
+- Token estimate in a real run: decided. The offline estimate, as in `--dry-run` (see "Dry run
+  output", point 5).
 - Repeat collapsing: exact duplicates only, or normalized (numbers/hex masked) near-duplicates?
 - Structured output: decided. Structured outputs with a JSON schema, checked again in code (see
   "Result schema").

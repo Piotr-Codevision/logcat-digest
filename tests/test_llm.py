@@ -1,13 +1,19 @@
 """Unit tests for llm.py.
 
-Unit tests never call the API: the formatting and the estimate need no client at all.
+Unit tests never call the API: the formatting and the estimate need no client at all, and the
+call itself gets a fake client (SimpleNamespace objects with the attributes llm.py reads).
 """
+
+import json
+import re
+from types import SimpleNamespace
 
 import pytest
 
 from logcat_digest import llm
 from logcat_digest.filters import KeptRecord
 from logcat_digest.parser import parse_lines
+from logcat_digest.schema import DIGEST_JSON_SCHEMA, digest_from_dict
 
 # Made-up lines for the format_records tests (see tests/fixtures/README.md).
 #  1      a normal record
@@ -94,3 +100,175 @@ def test_format_records_on_empty_input():
 )
 def test_estimate_tokens_is_characters_divided_by_four_rounded_up(text, expected):
     assert llm.estimate_tokens(text) == expected
+
+
+# --- milestone 5: the API call ------------------------------------------------------------
+
+# A valid answer as JSON text, made-up values (the same shape as the fixture in test_schema.py).
+ANSWER_JSON = """{
+  "summary": "The app crashed once.",
+  "issues": [{"severity": "critical", "kind": "crash", "component": "AndroidRuntime",
+              "count": 1, "line_numbers": [5], "description": "IllegalStateException."}],
+  "hypotheses": [{"statement": "The crash follows the heartbeats.", "line_numbers": [2, 5]}]
+}"""
+
+
+def fake_response(text=ANSWER_JSON, stop_reason="end_turn", thinking_first=False):
+    """What client.messages.create() returns, reduced to what read_response reads."""
+    content = [SimpleNamespace(type="text", text=text)]
+    if thinking_first:
+        content.insert(0, SimpleNamespace(type="thinking", thinking=""))
+    usage = SimpleNamespace(input_tokens=1200, output_tokens=300)
+    return SimpleNamespace(stop_reason=stop_reason, content=content, usage=usage)
+
+
+@pytest.mark.parametrize(
+    ("cli_model", "environ", "expected"),
+    [
+        pytest.param("claude-x", {"LOGCAT_DIGEST_MODEL": "claude-y"}, "claude-x", id="flag-wins"),
+        pytest.param(None, {"LOGCAT_DIGEST_MODEL": "claude-y"}, "claude-y", id="env"),
+        pytest.param(None, {}, "DEFAULT", id="default"),
+        pytest.param(None, {"LOGCAT_DIGEST_MODEL": ""}, "DEFAULT", id="empty-env"),
+        pytest.param("", {"LOGCAT_DIGEST_MODEL": "claude-y"}, "claude-y", id="empty-flag"),
+    ],
+)
+def test_select_model(cli_model, environ, expected):
+    # "DEFAULT" stands for llm.DEFAULT_MODEL, so the test does not repeat the model ID.
+    want = llm.DEFAULT_MODEL if expected == "DEFAULT" else expected
+    assert llm.select_model(cli_model, environ) == want
+
+
+def test_build_request_sends_the_payload_and_the_schema():
+    r = llm.build_request("1: line\n", "claude-x")
+    # Exactly these keys: an unknown one would fail only at run time, on a paid call.
+    assert set(r) == {"model", "max_tokens", "system", "messages", "output_config"}
+    assert r["model"] == "claude-x"
+    assert r["max_tokens"] == llm.MAX_TOKENS_OUT
+    assert r["system"] is llm.SYSTEM_PROMPT
+    assert r["messages"] == [{"role": "user", "content": "1: line\n"}]
+    # The same object test_schema.py checks, not a copy that could drift.
+    assert r["output_config"] == {"format": {"type": "json_schema", "schema": DIGEST_JSON_SCHEMA}}
+    assert r["output_config"]["format"]["schema"] is DIGEST_JSON_SCHEMA
+
+
+USAGE = llm.Usage(input_tokens=1200, output_tokens=300)  # as in fake_response()
+
+
+@pytest.mark.parametrize("thinking_first", [False, True], ids=["text-only", "thinking-first"])
+def test_read_response_returns_the_digest_and_usage(thinking_first):
+    digest, usage = llm.read_response(fake_response(thinking_first=thinking_first))
+    assert digest.summary == "The app crashed once."
+    assert digest.issues[0].component == "AndroidRuntime"
+    assert usage == USAGE
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        pytest.param(fake_response(stop_reason="refusal"), "refusal", id="refusal"),
+        pytest.param(fake_response(stop_reason="max_tokens"), "cut off", id="cut-off"),
+        pytest.param(
+            fake_response(stop_reason="model_context_window_exceeded"),
+            "unexpected stop reason: 'model_context_window_exceeded'",
+            id="other-stop",
+        ),
+        pytest.param(fake_response(text=""), "no text", id="no-text"),
+        pytest.param(fake_response(text="not json"), "not JSON", id="not-json"),
+        pytest.param(
+            fake_response(text='{"summary": "x"}'),
+            re.escape("does not fit the schema: digest: missing 'issues'"),
+            id="bad-digest",
+        ),
+    ],
+)
+def test_read_response_rejects_an_unusable_answer(response, message):
+    with pytest.raises(llm.LlmError, match=message) as caught:
+        llm.read_response(response)
+    # The call was paid for even though the answer is unusable: the usage goes with the error.
+    assert caught.value.usage == USAGE
+
+
+def test_read_response_keeps_the_original_error_as_the_cause():
+    with pytest.raises(llm.LlmError) as caught:
+        llm.read_response(fake_response(text="not json"))
+    assert isinstance(caught.value.__cause__, json.JSONDecodeError)
+
+
+def test_summarize_calls_the_client_once_with_the_request():
+    # A fake client: only client.messages.create exists, and it records its keyword arguments.
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return fake_response()
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    digest, usage = llm.summarize(client, "1: line\n", "claude-x")
+
+    assert calls == [llm.build_request("1: line\n", "claude-x")]
+    # The response went through read_response: a Digest and the usage, not the raw response.
+    assert digest.summary == "The app crashed once."
+    assert usage == USAGE
+
+
+def test_summarize_lets_an_unusable_answer_through_to_the_caller():
+    # No try/except in summarize: the CLI decides the exit code.
+    client = SimpleNamespace(
+        messages=SimpleNamespace(create=lambda **kwargs: fake_response(stop_reason="refusal"))
+    )
+    with pytest.raises(llm.LlmError, match="refusal"):
+        llm.summarize(client, "1: line\n", "claude-x")
+
+
+def test_sent_line_numbers_include_ranges_and_continuations(records):
+    # Lines 2-4 collapsed by hand, as in test_format_records_marks_a_collapsed_record.
+    kept = [
+        KeptRecord(records[0]),
+        KeptRecord(records[1], repeat_count=3, last_line_no=4),
+        KeptRecord(records[4]),
+    ]
+    # 1; the range 2-4 shows 2 and 4, not 3; the crash at 5 with its frames 6 and 7.
+    assert llm.sent_line_numbers(kept) == {1, 2, 4, 5, 6, 7}
+
+
+def test_sent_line_numbers_match_the_payload(records):
+    # Every "N:" or "N-M (×K):" prefix in format_records is a sent number, and nothing else is.
+    kept = [KeptRecord(records[0]), KeptRecord(records[1], repeat_count=3, last_line_no=4)]
+    kept += [KeptRecord(records[4])]
+    shown = set()
+    for line in llm.format_records(kept).splitlines():
+        prefix = line.split(":", 1)[0].split(" ", 1)[0]  # "2-4 (×3)" -> "2-4"
+        shown.update(int(number) for number in prefix.split("-"))
+    assert llm.sent_line_numbers(kept) == shown
+
+
+def test_sent_line_numbers_on_empty_input():
+    assert llm.sent_line_numbers([]) == set()
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [
+        pytest.param({1, 2, 5, 9}, [], id="all-sent"),
+        pytest.param({1, 5}, [2], id="hypothesis-only"),
+        # 5 is cited by the issue and by the hypothesis: reported once.
+        pytest.param({2}, [5], id="cited-twice"),
+        pytest.param(set(), [2, 5], id="none-sent-sorted"),
+    ],
+)
+def test_unknown_line_numbers_finds_made_up_numbers(sent, expected):
+    # ANSWER_JSON cites 5 in its issue and 2, 5 in its hypothesis.
+    digest = digest_from_dict(json.loads(ANSWER_JSON))
+    assert llm.unknown_line_numbers(digest, sent) == expected
+
+
+def test_unknown_line_numbers_are_sorted():
+    # Small numbers often come out of a set in order by chance; these do not (1000, 33, 7).
+    hypothesis = {"statement": "A guess.", "line_numbers": [1000, 33, 7]}
+    digest = digest_from_dict({"summary": "x", "issues": [], "hypotheses": [hypothesis]})
+    assert llm.unknown_line_numbers(digest, set()) == [7, 33, 1000]
+
+
+def test_unknown_line_numbers_on_a_clean_log():
+    digest = digest_from_dict({"summary": "Nothing wrong.", "issues": [], "hypotheses": []})
+    assert llm.unknown_line_numbers(digest, set()) == []
