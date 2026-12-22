@@ -94,11 +94,13 @@ def test_format_records_on_empty_input():
     ("text", "expected"),
     [
         pytest.param("", 0, id="empty"),
-        pytest.param("abcd", 1, id="exactly-four"),
-        pytest.param("abcde", 2, id="rounds-up"),
+        pytest.param("ab", 1, id="exactly-two"),
+        pytest.param("abc", 2, id="rounds-up"),
+        pytest.param("abcd", 2, id="four-is-two"),
     ],
 )
-def test_estimate_tokens_is_characters_divided_by_four_rounded_up(text, expected):
+def test_estimate_tokens_is_characters_divided_by_two_rounded_up(text, expected):
+    assert llm.CHARS_PER_TOKEN == 2  # the measured factor; a change must be deliberate
     assert llm.estimate_tokens(text) == expected
 
 

@@ -162,12 +162,18 @@ what would be sent, and never calls the API (see "Dry run output").
    redacted: 1 secret, 1 e-mail, 2 IPv4
    tokens:   ~2,150 of 20,000 (estimate; model <model id>)
    ```
-5. **Token estimate:** offline only (characters / 4, system prompt included), always marked `~`
+5. **Token estimate:** offline only (characters / 2, system prompt included), always marked `~`
    and "estimate". A real run uses the same estimate for its budget check: no token-counting
    call, which would need the key and the network before anything is decided, and cost an extra
    request. The dry run and the real run therefore stop at the same point. The actual usage
    printed after the call shows how far off the estimate was; if it is often too low, the
    factor is changed, not the method.
+   - **Factor:** 2 characters per token (`llm.CHARS_PER_TOKEN`), not the usual 4 for English
+     text: logcat splits into short tokens (timestamps, PIDs, hex values, package names). First
+     real run on the eval case: 35,130 characters (payload and prompt), estimate ~8,783 at 4,
+     actual 17,461 input tokens, so about 2.0 characters per token. The JSON schema and the
+     API's structured-output instructions add a few hundred tokens that the estimate does not
+     count. One measurement so far: check it again on the next real runs and evals.
 6. **Over budget:** everything is still printed, plus two lines; exit code `3`, like a real run:
 
    ```
@@ -490,8 +496,8 @@ Because another project will import the local modules:
 | 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Summarizing a time span needs no separate mode (see "Summarizing a time span"). |
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; tests on the fixture, known limits as expected failures. Printing the list for `--show-redacted` is CLI work (milestone 4). |
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin read with broken bytes replaced; tested without an API key. No window mode: a time window without a tag does it. |
-| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Next |
-| 6 | **Report** (Markdown and JSON). | Planned |
+| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done in code, tested with a fake client: `schema.py` (`DIGEST_JSON_SCHEMA` built from the constants, `digest_from_dict` with path-named errors and the severity sort, `digest_to_dict` with the version first); `llm.py` (`select_model`, the system prompt, `build_request` with `output_config`, `read_response` checking the stop reason before the content, `summarize`, the line-number check); a real run in the CLI: key only from `ANTHROPIC_API_KEY`, the same offline budget check as the dry run with no prompt, the digest as JSON on stdout, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1. Open: the first run against the real API. |
+| 6 | **Report** (Markdown and JSON). | Next. Until then a real run prints JSON with or without `--json`. |
 | 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
@@ -513,9 +519,9 @@ deliberately last and must not take time away from the MCP server.
   fit, redaction moves first: the MCP server can start with parser and filters.
 - **Then:** logcat-digest is only used as a library by the MCP server. Changes
   here are limited to what that server needs (a stable public surface of the three modules).
-- **Next:** the API call, `--json`, the budget check of a real run, first `make eval` run with
-  the result saved (CLI wiring and `--dry-run` are done). If time runs out, the API part and evals move later;
-  the local modules are not delayed for them.
+- **Next:** the first real run, the report (Markdown, and `--json` choosing JSON), the first
+  `make eval` run with the result saved (CLI wiring, `--dry-run` and the API call are done). If
+  time runs out, the report and evals move later; the local modules are not delayed for them.
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)

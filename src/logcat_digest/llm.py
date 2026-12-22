@@ -102,13 +102,19 @@ def format_records(kept: list[KeptRecord]) -> str:
     return "".join(line + "\n" for line in lines)
 
 
+# Logcat text splits into short tokens (timestamps, PIDs, hex, package names): measured about 2
+# characters per token on the eval case, where English text has about 4. The JSON schema and the
+# API's own structured-output instructions add a few hundred tokens that are not counted here.
+CHARS_PER_TOKEN = 2
+
+
 def estimate_tokens(text: str) -> int:
     """Offline estimate of the input tokens for `text`: no key, no network.
 
-    Characters / 4, rounded up (docs/DESIGN.md, "Dry run output", point 5). The caller passes
-    the system prompt and the payload together.
+    Characters / CHARS_PER_TOKEN, rounded up (docs/DESIGN.md, "Dry run output", point 5). The
+    caller passes the system prompt and the payload together.
     """
-    return ceil(len(text) / 4)
+    return ceil(len(text) / CHARS_PER_TOKEN)
 
 
 def select_model(cli_model: str | None, environ: Mapping[str, str]) -> str:
