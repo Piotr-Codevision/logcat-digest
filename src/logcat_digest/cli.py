@@ -1,24 +1,44 @@
 """Command-line interface: arguments, the pipeline run, output streams and exit codes.
 
 The pipeline is parse -> filter -> redact -> LLM -> report. --dry-run runs it up to the payload
-and shows what would be sent, with no API call; the real run (LLM and report) comes with
-milestone 5. No business logic here: each stage lives in its own module.
+and shows what would be sent, with no API call. A real run sends the payload and prints the
+digest as JSON (the Markdown report comes with milestone 6). No business logic here: each stage
+lives in its own module.
 """
 
 from __future__ import annotations
 
 import argparse
 import io
+import json
+import os
 import sys
 from collections import Counter
 from datetime import datetime, timedelta
 
+import anthropic
+
 from logcat_digest import __version__
 from logcat_digest.filters import FilterOptions, FilterStats, filter_records
-from logcat_digest.llm import SYSTEM_PROMPT, estimate_tokens, format_records
+from logcat_digest.llm import (
+    SYSTEM_PROMPT,
+    LlmError,
+    Usage,
+    estimate_tokens,
+    format_records,
+    select_model,
+    sent_line_numbers,
+    summarize,
+    unknown_line_numbers,
+)
 from logcat_digest.parser import parse_lines
 from logcat_digest.redact import KINDS, Redaction, redact_records
 from logcat_digest.rules import BUILTIN_RULES
+from logcat_digest.schema import digest_to_dict
+
+# The width of the summary's label column: "redacted:" is its longest label, plus one space.
+# format_summary works it out from its rows; format_usage, printed below the summary, uses this.
+LABEL_WIDTH = len("redacted:") + 1
 
 # Names of the redaction kinds as the user reads them in the summary and the --show-redacted list.
 KIND_LABELS = {
@@ -121,10 +141,12 @@ def format_summary(
     tokens: int,
     max_tokens: int,
     model: str,
+    *,
+    dry_run: bool = True,
 ) -> str:
-    """The dry-run summary for stderr (DESIGN.md, "Dry run output", point 4).
+    """The summary for stderr, shown before any call (DESIGN.md, "Dry run output", point 4).
 
-    Example:
+    A real run (dry_run=False) leaves out the first row. Example of a dry run:
         dry run:  nothing was sent
         lines:    611 -> 74 (-88%)
         rules:    crash 0 hits; anr 1 hit, 31 lines; tombstone 0 hits; boot-loop 0 hits
@@ -134,7 +156,7 @@ def format_summary(
     Every label is padded to the same width, so the values start in one column. Every line
     ends with "\\n".
     """
-    rows: list[tuple[str, str]] = [("dry run:", "nothing was sent")]
+    rows: list[tuple[str, str]] = [("dry run:", "nothing was sent")] if dry_run else []
 
     text = f"{stats.lines_before} -> {stats.lines_after}"
     if stats.lines_before:  # an empty log has no percent: no division by zero
@@ -166,6 +188,21 @@ def format_summary(
     return "".join(f"{label:<{width}}{text}\n" for label, text in rows)
 
 
+def format_usage(usage: Usage, model: str) -> str:
+    """The line printed on stderr after every API call, e.g.
+
+        usage:    1,200 in, 300 out (model claude-haiku-5-5)
+
+    The label is LABEL_WIDTH wide, like the summary labels, so the values line up with the
+    summary above it. Ends with "\\n".
+    """
+    # Two f-strings next to each other are joined into one; note the space before "(model".
+    return (
+        f"{'usage:':<{LABEL_WIDTH}}{usage.input_tokens:,} in, {usage.output_tokens:,} out "
+        f"(model {model})\n"
+    )
+
+
 def format_redactions(redactions: list[Redaction]) -> str:
     """The --show-redacted list for stderr: one value per line, in the order of the list.
 
@@ -193,17 +230,15 @@ def format_redactions(redactions: list[Redaction]) -> str:
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI; returns the exit code: 0 ok, 1 runtime error, 2 usage error, 3 over budget.
 
-    Only --dry-run is implemented (DESIGN.md, "Dry run output"): no API call, no API key needed.
-    stdout gets the payload and nothing else; the summary and --show-redacted go to stderr.
+    stdout gets one thing only: the payload in a dry run (no API call, no key needed), the
+    digest as JSON in a real run. The summary, --show-redacted, the usage, warnings and errors go
+    to stderr. Over budget, nothing is sent in either mode.
     """
     parser = build_parser()
     args = parser.parse_args(argv)  # a bad argument: argparse prints the usage, exits with 2
 
     if args.dry_run and args.json:
         parser.error("--dry-run with --json is not supported yet")
-    if not args.dry_run:
-        print("logcat-digest: only --dry-run is implemented yet", file=sys.stderr)
-        return 2
 
     year = datetime.now().year  # decided once: the records and --since/--until share it
     since = parse_time(args.since, year) if args.since else None
@@ -232,12 +267,16 @@ def main(argv: list[str] | None = None) -> int:
     redacted = redact_records(filtered.records)
 
     payload = format_records(redacted.records)
-    print(payload, end="")
+    # A real run keeps stdout for the digest.
+    if args.dry_run:
+        print(payload, end="", file=sys.stdout)
 
     tokens = estimate_tokens(SYSTEM_PROMPT + payload)
-    model = args.model or "default"  # model selection comes with milestone 5
+    model = select_model(args.model, os.environ)
 
-    summary = format_summary(filtered.stats, redacted.redactions, tokens, args.max_tokens_in, model)
+    summary = format_summary(
+        filtered.stats, redacted.redactions, tokens, args.max_tokens_in, model, dry_run=args.dry_run
+    )
     print(summary, end="", file=sys.stderr)
     if args.show_redacted:  # holds the originals: stderr only, never in a saved payload
         print(format_redactions(redacted.redactions), end="", file=sys.stderr)
@@ -250,5 +289,41 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 3
+
+    # This is the end of a dry run.
+    if args.dry_run:
+        return 0
+
+    # The key only from ANTHROPIC_API_KEY, passed explicitly: the SDK then uses no other source.
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if not api_key:
+        print(
+            "logcat-digest: error: ANTHROPIC_API_KEY is not set (--dry-run needs no key)",
+            file=sys.stderr,
+        )
+        return 1
+    client = anthropic.Anthropic(api_key=api_key)
+
+    try:
+        digest, usage = summarize(client, payload, model)
+    except LlmError as e:
+        print(f"logcat-digest: error: {e}", file=sys.stderr)
+        if e.usage is not None:  # the call was paid for even though the answer is unusable
+            print(format_usage(e.usage, model), end="", file=sys.stderr)
+        return 1
+    except anthropic.APIError as e:  # network, bad key, rate limit, server error
+        print(f"logcat-digest: API error: {e}", file=sys.stderr)
+        return 1
+
+    # ensure_ascii=False keeps non-ASCII text such as "×" readable.
+    print(json.dumps(digest_to_dict(digest), indent=2, ensure_ascii=False), file=sys.stdout)
+    print(format_usage(usage, model), end="", file=sys.stderr)
+
+    # A made-up line number is a warning, not an error: the digest is shown, the warning says
+    # what to distrust.
+    unknown = unknown_line_numbers(digest, sent_line_numbers(redacted.records))
+    if unknown:
+        numbers = ", ".join(map(str, unknown))
+        print(f"warning: the answer cites lines that were not sent: {numbers}", file=sys.stderr)
 
     return 0

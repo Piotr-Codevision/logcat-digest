@@ -87,7 +87,7 @@ what would be sent, and never calls the API (see "Dry run output").
 
 | File | Responsibility | Main input → output |
 |---|---|---|
-| `cli.py` | Argument parsing and orchestration of the pipeline; exit codes; user-facing messages and the budget prompt. No business logic. | argv → exit code |
+| `cli.py` | Argument parsing and orchestration of the pipeline; exit codes; user-facing messages. No business logic. | argv → exit code |
 | `parser.py` | Parse the `threadtime` format into records. Keep unparsable lines (e.g. `--------- beginning of main`, stack-trace continuations) attached to the previous record, never silently drop them. | text lines → `LogRecord(line_no, timestamp, pid, tid, level, tag, message)` |
 | `rules.py` | The `Rule` data model and the built-in rules (crash, ANR, tombstone, boot loop). Pure data plus small helpers; no matching logic. | — |
 | `filters.py` | Applies rules and options: level / tag / time-window filters; collapsing repeated lines into one with a counter; extraction of matched blocks with their context; critical blocks (`FATAL EXCEPTION`, `ANR in`, stack traces, tombstones) are always kept whole regardless of filters. Reports line counts before/after and hits per rule. | records + rules + options → reduced records + stats |
@@ -122,7 +122,11 @@ what would be sent, and never calls the API (see "Dry run output").
   filter with a time window and no `--tag` (see "Summarizing a time span"). Everything goes
   through redaction and the token budget.
 - Before any API call: lines before/after filtering and the token estimate are shown.
-- Estimate above `--max-tokens-in`: stop and ask (interactive) or fail (non-interactive), never send silently.
+- Estimate above `--max-tokens-in`: stop with exit code `3` and nothing sent, in every mode;
+  never send silently. There is no interactive "send anyway?" question: the log usually arrives
+  on stdin (`adb logcat -d | logcat-digest`), so there is no keyboard to answer, and a script
+  must never wait for one. Raising `--max-tokens-in` is the explicit "yes". The dry run and the
+  real run stop at the same point (see "Dry run output", points 5 and 6).
 - Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget
   exceeded (also in `--dry-run`).
 
