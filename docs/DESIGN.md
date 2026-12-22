@@ -429,7 +429,10 @@ output" (see "Design assumptions"): facts with line numbers, guesses kept apart.
 
 1. **Shape:**
    - `Digest`: `summary` (required, a few sentences), `issues`, `hypotheses`. Zero issues is
-     valid (a clean log).
+     valid (a clean log). At most 8 issues (`llm.MAX_ISSUES`), the most important first, routine
+     warnings left out: asked for in the prompt, not enforced, so an answer with more is still
+     shown. The first real run without a limit returned 26 issues, 21 of them routine noise,
+     with the one that mattered (an ANR) buried among them.
    - `Issue`: `severity`, `kind`, `component` (tag or package), `count` (occurrences, at least
      1), `line_numbers`, `description` (short).
    - `Hypothesis`: `statement` and `line_numbers`. An empty list marks a guess without evidence in
@@ -498,7 +501,7 @@ Because another project will import the local modules:
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin read with broken bytes replaced; tested without an API key. No window mode: a time window without a tag does it. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done in code, tested with a fake client: `schema.py` (`DIGEST_JSON_SCHEMA` built from the constants, `digest_from_dict` with path-named errors and the severity sort, `digest_to_dict` with the version first); `llm.py` (`select_model`, the system prompt, `build_request` with `output_config`, `read_response` checking the stop reason before the content, `summarize`, the line-number check); a real run in the CLI: key only from `ANTHROPIC_API_KEY`, the same offline budget check as the dry run with no prompt, the digest as JSON on stdout, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1. Open: the first run against the real API. |
 | 6 | **Report** (Markdown and JSON). | Next. Until then a real run prints JSON with or without `--json`. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned. First checks for `simulator_medium_phone_api_37`: one critical `anr` issue for `com.android.vending` citing line 479; at most `MAX_ISSUES` issues; no line number that was not sent. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |

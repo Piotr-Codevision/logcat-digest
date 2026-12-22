@@ -17,7 +17,13 @@ from logcat_digest.schema import DIGEST_JSON_SCHEMA, Digest, digest_from_dict
 # shouting: current models follow calm instructions. The JSON shape itself is enforced by
 # DIGEST_JSON_SCHEMA, so the prompt explains only what the schema cannot say: meaning, sources,
 # lengths. Keep it short: it is sent (and paid for) with every request.
-SYSTEM_PROMPT = """\
+
+# The most issues the prompt asks for: keeps the digest focused, the answer cheaper and well
+# below MAX_TOKENS_OUT. Asked for, not enforced: an answer with more is still shown.
+MAX_ISSUES = 8
+
+# An f-string, so the number comes from MAX_ISSUES. Any literal { or } in it must be doubled.
+SYSTEM_PROMPT = f"""\
 You analyze an excerpt of an Android logcat for a developer who wants to know what went wrong \
 and why. The excerpt was filtered and redacted before it reached you.
 
@@ -30,11 +36,13 @@ were filtered out, so do not assume what they contained.
 
 Answer with:
 - summary: 2 to 4 sentences on what happened, most important first.
-- issues: problems the log shows. One issue per distinct problem; count is how many times it \
-occurs. Severity is the impact on the user or the system, not the log level: critical for \
-crashes, ANRs and lost data, major for broken features, minor for the rest. Use kind "other" \
-when no other kind fits. The description is one sentence. An empty list is right for a log \
-without problems.
+- issues: at most {MAX_ISSUES} problems, the most important first. Merge lines that show the \
+same problem into one issue; count is how many times it occurs. Leave out routine warnings that \
+do not point to a failure, such as large parcels, configuration chatter or slow operations with \
+no visible effect; mention them in the summary only if they explain an issue. Severity is the \
+impact on the user or the system, not the log level: critical for crashes, ANRs and lost data, \
+major for broken features, minor for the rest. Use kind "other" when no other kind fits. The \
+description is one sentence. An empty list is right for a log without problems.
 - hypotheses: likely causes or links between issues that the log suggests but does not prove.
 
 line_numbers: only numbers that appear at the start of input lines, the first line of each \

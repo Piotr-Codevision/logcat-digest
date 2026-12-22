@@ -104,6 +104,14 @@ def test_estimate_tokens_is_characters_divided_by_two_rounded_up(text, expected)
     assert llm.estimate_tokens(text) == expected
 
 
+def test_system_prompt_states_the_issue_limit():
+    # Only that the limit is in the prompt and matches the constant; how well the wording works
+    # is for the evals.
+    assert llm.MAX_ISSUES == 8
+    assert f"at most {llm.MAX_ISSUES} problems" in llm.SYSTEM_PROMPT
+    assert "{" not in llm.SYSTEM_PROMPT  # every f-string placeholder was filled
+
+
 # --- milestone 5: the API call ------------------------------------------------------------
 
 # A valid answer as JSON text, made-up values (the same shape as the fixture in test_schema.py).
