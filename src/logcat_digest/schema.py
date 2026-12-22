@@ -6,7 +6,7 @@ report.py and the evals. Standard library only. See docs/DESIGN.md, "Result sche
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 
 # Most severe first: also the order of the issues in a Digest.
 SEVERITIES = ("critical", "major", "minor")
@@ -39,45 +39,141 @@ class Digest:
     hypotheses: tuple[Hypothesis, ...]
 
 
-# TODO: DIGEST_JSON_SCHEMA, the JSON schema sent to the API (DESIGN.md, "Result schema", point 7):
-#   1. Write a small helper first: _object(properties: dict) -> dict that returns
-#      {"type": "object", "properties": properties, "required": list(properties),
-#       "additionalProperties": False}. Every field is required, so `required` is just the keys.
-#   2. A list of ints: {"type": "array", "items": {"type": "integer"}}. Write it once as
-#      _LINE_NUMBERS and reuse it in both Issue and Hypothesis.
-#   3. ISSUE_SCHEMA = _object({...}) with the six Issue fields: strings are {"type": "string"},
-#      count is {"type": "integer"}, severity is {"type": "string", "enum": list(SEVERITIES)},
-#      kind the same with ISSUE_KINDS.
-#   4. HYPOTHESIS_SCHEMA = _object({"statement": ..., "line_numbers": _LINE_NUMBERS}).
-#   5. DIGEST_JSON_SCHEMA = _object({"summary": ..., "issues": {"type": "array", "items":
-#      ISSUE_SCHEMA}, "hypotheses": {... HYPOTHESIS_SCHEMA}}).
-#   Only basic keywords: no "minimum" or "maxLength" (checked in code / asked in the prompt).
-DIGEST_JSON_SCHEMA: dict = {}
+# --- The JSON schema sent to the API (DESIGN.md, "Result schema", point 7) ---
+# Only basic keywords: limits such as count >= 1 are checked in digest_from_dict, lengths are
+# asked for in the prompt.
 
 
-def digest_from_dict(data: dict) -> Digest:
+def _object(properties: dict) -> dict:
+    """An object schema with every property required and nothing else allowed."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+_TEXT = {"type": "string"}
+_LINE_NUMBERS = {"type": "array", "items": {"type": "integer"}}
+
+# The properties are listed in the order of the dataclass fields (a test checks it).
+_ISSUE_SCHEMA = _object(
+    {
+        "severity": {"type": "string", "enum": list(SEVERITIES)},
+        "kind": {"type": "string", "enum": list(ISSUE_KINDS)},
+        "component": _TEXT,
+        "count": {"type": "integer"},
+        "line_numbers": _LINE_NUMBERS,
+        "description": _TEXT,
+    }
+)
+
+_HYPOTHESIS_SCHEMA = _object({"statement": _TEXT, "line_numbers": _LINE_NUMBERS})
+
+DIGEST_JSON_SCHEMA = _object(
+    {
+        "summary": _TEXT,
+        "issues": {"type": "array", "items": _ISSUE_SCHEMA},
+        "hypotheses": {"type": "array", "items": _HYPOTHESIS_SCHEMA},
+    }
+)
+
+
+# --- Checking the model's answer (DESIGN.md, "Result schema", point 8) ---
+# Every helper gets the path of the value it checks ("issues[2]"), so an error names the field.
+
+
+def _fields(obj: object, cls: type, path: str) -> None:
+    """Check that obj is a dict with exactly the fields of the dataclass cls."""
+    if not isinstance(obj, dict):
+        raise ValueError(f"{path}: expected an object, got {type(obj).__name__}")
+    names = [field.name for field in fields(cls)]
+    # In field order, so the first error is always the same one.
+    for name in names:
+        if name not in obj:
+            raise ValueError(f"{path}: missing {name!r}")
+    for name in obj:
+        if name not in names:
+            raise ValueError(f"{path}: unknown field {name!r}")
+
+
+def _text(value: object, path: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{path}: expected a string, got {type(value).__name__}")
+    return value
+
+
+def _list(value: object, path: str) -> list:
+    if not isinstance(value, list):
+        raise ValueError(f"{path}: expected a list, got {type(value).__name__}")
+    return value
+
+
+def _positive_int(value: object, path: str) -> int:
+    """An int >= 1: a count or a line number (lines are numbered from 1)."""
+    # bool is a kind of int in Python (True == 1), so it must be rejected by name.
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{path}: expected an integer >= 1, got {value!r}")
+    return value
+
+
+def _choice(value: object, choices: tuple[str, ...], path: str) -> str:
+    if value not in choices:
+        raise ValueError(f"{path}: {value!r} not in {choices}")
+    return value
+
+
+def _line_numbers(value: object, path: str) -> tuple[int, ...]:
+    numbers = _list(value, path)
+    return tuple(_positive_int(n, f"{path}[{i}]") for i, n in enumerate(numbers))
+
+
+def _issue(obj: object, path: str) -> Issue:
+    _fields(obj, Issue, path)
+    return Issue(
+        severity=_choice(obj["severity"], SEVERITIES, f"{path}.severity"),
+        kind=_choice(obj["kind"], ISSUE_KINDS, f"{path}.kind"),
+        component=_text(obj["component"], f"{path}.component"),
+        count=_positive_int(obj["count"], f"{path}.count"),
+        line_numbers=_line_numbers(obj["line_numbers"], f"{path}.line_numbers"),
+        description=_text(obj["description"], f"{path}.description"),
+    )
+
+
+def _hypothesis(obj: object, path: str) -> Hypothesis:
+    _fields(obj, Hypothesis, path)
+    return Hypothesis(
+        statement=_text(obj["statement"], f"{path}.statement"),
+        line_numbers=_line_numbers(obj["line_numbers"], f"{path}.line_numbers"),
+    )
+
+
+def digest_from_dict(data: object) -> Digest:
     """Check the model's parsed JSON and build a Digest; issues come out sorted by severity.
 
     Raises ValueError with the path of the first bad field, e.g.
-    "issues[2].severity: 'high' not in ('critical', 'major', 'minor')".
+    "issues[2].severity: 'high' not in ('critical', 'major', 'minor')". The indexes in a path
+    are the model's own order, before sorting.
     """
-    # TODO:
-    #   1. Write a helper _fields(obj, names: tuple[str, ...], path: str) -> None: obj must be a
-    #      dict whose keys are exactly `names`. Missing key -> ValueError(f"{path}: missing
-    #      {name!r}"); extra key -> ValueError(f"{path}: unknown field {name!r}").
-    #      The names come from the dataclass: tuple(f.name for f in dataclasses.fields(Issue)).
-    #   2. Small type checks, each raising ValueError with the path: _text(value, path) (a str),
-    #      _line_numbers(value, path) (a list of ints, returned as a tuple). Careful:
-    #      isinstance(True, int) is True in Python; reject bools explicitly.
-    #   3. _issue(obj, path) -> Issue: _fields, then severity in SEVERITIES, kind in ISSUE_KINDS,
-    #      count an int >= 1, the rest with the helpers. path is e.g. "issues[2]".
-    #   4. _hypothesis(obj, path) -> Hypothesis, the same way.
-    #   5. Here: _fields(data, ..., "digest"); issues = [_issue(o, f"issues[{i}]") for i, o in
-    #      enumerate(data["issues"])] (check it is a list first); the same for hypotheses.
-    #   6. Sort: sorted(issues, key=lambda issue: SEVERITIES.index(issue.severity)). sorted() is
-    #      stable, so the model's order stays within one severity.
-    #   7. Return Digest(summary, tuple(issues), tuple(hypotheses)).
-    raise NotImplementedError
+    _fields(data, Digest, "digest")
+    issues = [_issue(obj, f"issues[{i}]") for i, obj in enumerate(_list(data["issues"], "issues"))]
+    hypotheses = [
+        _hypothesis(obj, f"hypotheses[{i}]")
+        for i, obj in enumerate(_list(data["hypotheses"], "hypotheses"))
+    ]
+    # sorted() is stable: issues of the same severity keep the model's order.
+    issues = sorted(issues, key=lambda issue: SEVERITIES.index(issue.severity))
+    return Digest(
+        summary=_text(data["summary"], "summary"),
+        issues=tuple(issues),
+        hypotheses=tuple(hypotheses),
+    )
+
+
+def _json_dict(pairs: list[tuple[str, object]]) -> dict:
+    """dict_factory for asdict(): like dict(), but tuples become lists, as in JSON."""
+    return {key: list(value) if isinstance(value, tuple) else value for key, value in pairs}
 
 
 def digest_to_dict(digest: Digest) -> dict:
@@ -85,11 +181,5 @@ def digest_to_dict(digest: Digest) -> dict:
 
     digest_from_dict() reads it back (without the version) into an equal Digest.
     """
-    # TODO:
-    #   1. dataclasses.asdict(digest) turns the nested dataclasses into dicts, but keeps tuples
-    #      as tuples. JSON has only lists; json.dumps writes tuples as lists anyway, but the
-    #      round-trip test compares dicts, so be consistent: convert line_numbers, issues and
-    #      hypotheses to lists (asdict(digest, dict_factory=...) or by hand).
-    #   2. Return {"version": JSON_VERSION, **the digest dict}: version first, so it is the first
-    #      key in the JSON.
-    raise NotImplementedError
+    data = asdict(digest, dict_factory=_json_dict)
+    return {"version": JSON_VERSION, **data}
