@@ -94,7 +94,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-tokens-in",
         type=int,
         default=20_000,
-        help="stop and ask instead of sending more input tokens than this (default: 20000)",
+        help="stop with exit code 3, sending nothing, when the estimated input tokens exceed this "
+        "(default: 20000)",
     )
     p.add_argument("--model", help="model ID (default: LOGCAT_DIGEST_MODEL or the cheapest model)")
     p.add_argument("--json", action="store_true", help="print the structured result as JSON")
@@ -160,7 +161,7 @@ def format_summary(
     A real run (dry_run=False) leaves out the first row. Example of a dry run:
         dry run:  nothing was sent
         lines:    611 -> 74 (-88%)
-        rules:    crash 0 hits; anr 1 hit, 31 lines; tombstone 0 hits; boot-loop 0 hits
+        rules:    crash 0 hits; anr 1 hit, 31 lines
         redacted: 1 secret, 1 e-mail, 2 IPv4
         tokens:   ~2,150 of 20,000 (estimate; model <model id>)
 

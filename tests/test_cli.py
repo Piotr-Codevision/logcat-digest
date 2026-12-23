@@ -25,6 +25,10 @@ from logcat_digest.filters import FilterStats
 from logcat_digest.llm import Usage
 from logcat_digest.redact import Redaction
 
+# The fake values live with the redaction tests; pytest puts tests/ on sys.path.
+from test_redact import FAKE_VALUES
+from test_redact import FIXTURE as REDACTION_FIXTURE
+
 
 def test_version(capsys):
     with pytest.raises(SystemExit) as exc:
@@ -495,6 +499,34 @@ def test_real_run_sends_the_payload_but_does_not_print_it(log_path, fake_api, ca
     assert "<EMAIL_1>" in sent
     assert "user@example.com" not in sent  # redacted before it leaves the machine
     assert "1: 12-04" not in out
+
+
+# Acceptance criterion 5, end to end: no fake value of the redaction fixture leaves the machine.
+# --level V keeps every line, so redaction is the only thing that can hide a value.
+# (The local half is test_redact.py::test_redact_records_leaves_no_fake_value.)
+
+
+def leaked(text: str) -> list[str]:
+    return [fake for fake in FAKE_VALUES if fake in text]
+
+
+def test_dry_run_payload_has_no_fake_value(monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    assert main([str(REDACTION_FIXTURE), "--dry-run", "--level", "V"]) == 0
+
+    out, _ = capsys.readouterr()
+    assert out.count("\n") == 17  # every line of the fixture is in the payload
+    assert leaked(out) == []
+
+
+def test_real_run_request_has_no_fake_value(fake_api):
+    assert main([str(REDACTION_FIXTURE), "--level", "V"]) == 0
+
+    (call,) = fake_api.calls
+    assert call["messages"][0]["content"].count("\n") == 17
+    # The whole request, not only the payload: system prompt, schema and all.
+    assert leaked(json.dumps(call)) == []
 
 
 def test_real_run_uses_the_model_option(log_path, fake_api, capsys):

@@ -4,26 +4,43 @@ Command-line tool that filters Android logcat locally, redacts sensitive data an
 Claude API (the cheapest model by default) for a short summary: what happened, what is most
 serious, and where to look in the log.
 
-> **Status: early development.** The interface is defined; the pipeline is not implemented yet.
+> **Status: early development.** Filtering, redaction, the dry run and the API call work and are
+> tested; a real run prints the digest as JSON. Next: a readable Markdown report and graded evals.
 
-## Planned usage
+## Usage
 
 ```sh
-adb logcat -d | logcat-digest              # summary of warnings and errors
+adb logcat -d | logcat-digest              # digest of warnings and errors, as JSON on stdout
 logcat-digest crash.txt --level E          # errors and fatals only
-logcat-digest crash.txt --dry-run          # see what would be sent and the token estimate
-logcat-digest crash.txt --json             # structured result for scripts
+logcat-digest crash.txt --since "12-04 15:49:00" --until "12-04 15:50:00"   # a time window
+logcat-digest crash.txt --dry-run          # what would be sent, and the token estimate; no API call
+logcat-digest crash.txt --dry-run --show-redacted   # also list what was masked (stderr only)
 ```
+
+stdout gets only the result: the payload in a dry run, the digest in a real run. The summary,
+token usage, warnings and errors go to stderr. Exit codes: `0` ok, `1` runtime or API error,
+`2` usage error, `3` over the token budget (nothing sent).
+
+The input is a file or stdin in the `threadtime` format (the `adb logcat` default), UTF-8 or
+UTF-16 with a BOM (what PowerShell's `>` writes). Input without a single logcat line stops with
+exit code `1`. The model is `--model`, else `LOGCAT_DIGEST_MODEL`, else the cheapest model.
 
 ## How it works
 
-1. **Parse** the logcat `threadtime` format, keeping original line numbers.
-2. **Filter locally**: level, tag, time window; repeated lines are collapsed into one with a
-   counter; crash blocks (`FATAL EXCEPTION`, `ANR in`, stack traces, tombstones) are always
-   kept whole.
-3. **Redact** e-mails, IP and MAC addresses, serial numbers, tokens and keys.
-4. **Summarize** with the Claude API: a short overview, issues ordered by severity with line
-   numbers, and hypotheses clearly marked as hypotheses.
+1. **Parse** the logcat `threadtime` format, keeping original line numbers; lines without a
+   header (stack frames) stay with the record above them.
+2. **Filter locally**: level (default `W`), tag, time window; identical consecutive lines are
+   collapsed into one with a counter. Java crashes (`FATAL EXCEPTION`) and ANRs (`ANR in`) are
+   kept as whole blocks whatever the filters say. Native crashes (tombstones) have no rule yet.
+3. **Redact** e-mails, IPv4/IPv6 and MAC addresses, IMEIs, and values after a label such as
+   `password=`, `token=`, `serial=` or `Authorization: Bearer`. Each value becomes a numbered
+   placeholder (`<EMAIL_1>`), the same value always the same one.
+4. **Check the budget**: the input tokens are estimated offline; over `--max-tokens-in` the run
+   stops and nothing is sent.
+5. **Summarize** with the Claude API, one call with a fixed JSON schema: a short summary, up to
+   8 issues ordered by severity with line numbers, and hypotheses clearly marked as hypotheses.
+   Actual token usage is printed after every call, and a line number in the answer that was not
+   sent is reported as a warning.
 
 ## Installation (development)
 
@@ -45,11 +62,16 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Set your API key in the shell (or in `.env`, see `.env.example`):
+Set your API key in the shell. The tool reads only the `ANTHROPIC_API_KEY` environment
+variable; it does not read `.env` itself. If you keep the key in `.env` (see `.env.example`),
+load it into the shell first:
 
 ```sh
 export ANTHROPIC_API_KEY=...
+# or: set -a; source .env; set +a
 ```
+
+`--dry-run` needs no key.
 
 ## Privacy
 
@@ -78,7 +100,12 @@ Test logs follow the rules in [`tests/fixtures/README.md`](tests/fixtures/README
 ## Limitations
 
 - Only the `threadtime` logcat format is supported.
-- Very long logs are not split into chunks yet.
+- Very long logs are not split into chunks yet; narrow them with `--level`, `--tag` or a time
+  window when the budget is exceeded.
+- Only identical consecutive lines are collapsed; a repeated multi-line warning still counts in
+  full.
+- No rules yet for native crashes, restart loops or boot loops.
+- `--json` is accepted, but a real run prints JSON either way until the Markdown report exists.
 
 ## License
 

@@ -1,8 +1,8 @@
 """Local filtering before anything is sent.
 
 Applies rules and options to parsed records: level, tags, time window, rule-selected blocks with
-their context, collapsing repeated lines. Blocks of `always_keep` rules (crash, ANR, tombstone)
-are always kept whole. Original line numbers are never changed.
+their context, collapsing repeated lines. Blocks of `always_keep` rules (today crash and ANR, see
+rules.BUILTIN_RULES) are always kept whole. Original line numbers are never changed.
 
 See docs/DESIGN.md, section "Rule-based filtering", for the intended behaviour.
 

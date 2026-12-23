@@ -164,7 +164,7 @@ what would be sent, and never calls the API (see "Dry run output").
    ```
    dry run:  nothing was sent
    lines:    611 -> 74 (-88%)
-   rules:    crash 0 hits; anr 1 hit, 31 lines; tombstone 0 hits; boot-loop 0 hits
+   rules:    crash 0 hits; anr 1 hit, 31 lines
    redacted: 1 secret, 1 e-mail, 2 IPv4
    tokens:   ~2,150 of 20,000 (estimate; model <model id>)
    ```
@@ -494,7 +494,12 @@ Because another project will import the local modules:
 - `tests/fixtures/`: 3–5 small logs (emulator or hand-written, made-up values only), used by unit
   tests, including one dedicated to redaction with fake sensitive values.
 - `evals/cases/`: logs for `make eval`, each with the findings the digest is expected to contain.
-  The first case is a trimmed emulator capture around an ANR.
+  `simulator_medium_phone_api_37.txt`: a trimmed emulator capture around an ANR.
+  `simulator_medium_phone_api_37_2_native_crash.txt`: a native service crash (`kill -SEGV` on the
+  sensors HAL) with its tombstone and the `init` restart lines; about 64k tokens after the
+  default filter, so it needs `--level E` or a time window until repeated blocks are collapsed
+  (see "Rules for native service crashes …" for how it was captured). Neither has its expected
+  findings yet (milestone 7).
 - Both follow the rules in `tests/fixtures/README.md`; files are UTF-8 with LF line endings.
 
 ## Milestones and plan
@@ -505,7 +510,7 @@ Because another project will import the local modules:
 | 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Summarizing a time span needs no separate mode (see "Summarizing a time span"). |
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; tests on the fixture, known limits as expected failures. Printing the list for `--show-redacted` is CLI work (milestone 4). |
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin decoded by the BOM (UTF-8 or UTF-16), broken bytes replaced; no records exits 1; tested without an API key. No window mode: a time window without a tag does it. |
-| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done in code, tested with a fake client: `schema.py` (`DIGEST_JSON_SCHEMA` built from the constants, `digest_from_dict` with path-named errors and the severity sort, `digest_to_dict` with the version first); `llm.py` (`select_model`, the system prompt, `build_request` with `output_config`, `read_response` checking the stop reason before the content, `summarize`, the line-number check); a real run in the CLI: key only from `ANTHROPIC_API_KEY`, the same offline budget check as the dry run with no prompt, the digest as JSON on stdout, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1. Open: the first run against the real API. |
+| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done in code, tested with a fake client: `schema.py` (`DIGEST_JSON_SCHEMA` built from the constants, `digest_from_dict` with path-named errors and the severity sort, `digest_to_dict` with the version first); `llm.py` (`select_model`, the system prompt, `build_request` with `output_config`, `read_response` checking the stop reason before the content, `summarize`, the line-number check); a real run in the CLI: key only from `ANTHROPIC_API_KEY`, the same offline budget check as the dry run with no prompt, the digest as JSON on stdout, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1. Acceptance criteria 3–5 tested (criterion 5 end to end: no fake value of the redaction fixture in the dry-run payload or in the whole request). Real runs (2026-12-22) on `simulator_medium_phone_api_37`: the estimate changed to characters / 2 after the first run (8,783 estimated, 17,461 actual), and the prompt asks for at most `MAX_ISSUES` (8) issues after it returned 26; the second run gave 7 issues, the ANR first, no line number that was not sent, estimate 0.9% high. Done. Known quality gaps for the evals and the prompt: a hypothesis with wrong evidence, guesses in descriptions, `count` counting lines instead of occurrences. |
 | 6 | **Report** (Markdown and JSON). | Next. Until then a real run prints JSON with or without `--json`. |
 | 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned. First checks for `simulator_medium_phone_api_37`: one critical `anr` issue for `com.android.vending` citing line 479; at most `MAX_ISSUES` issues; no line number that was not sent. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
@@ -523,13 +528,14 @@ The local modules come first, because the `adb` MCP server depends on them; the 
 deliberately last and must not take time away from the MCP server.
 
 - **First (done):** finish the parser decisions and tests; filters on the rule model
-  (built-in rules in code, no config loader); redaction, with tests on 2–3 emulator logs in
-  `tests/fixtures/`. Only the local modules are needed by the MCP server. If everything does not
+  (built-in rules in code, no config loader); redaction. Tested on hand-written logs inside the
+  tests, `tests/fixtures/redaction.log` and the first eval case; more emulator logs in
+  `tests/fixtures/` are still open (definition of done, point 2). Only the local modules are needed by the MCP server. If everything does not
   fit, redaction moves first: the MCP server can start with parser and filters.
 - **Then:** logcat-digest is only used as a library by the MCP server. Changes
   here are limited to what that server needs (a stable public surface of the three modules).
-- **Next:** the first real run, the report (Markdown, and `--json` choosing JSON), the first
-  `make eval` run with the result saved (CLI wiring, `--dry-run` and the API call are done). If
+- **Next:** the report (Markdown, and `--json` choosing JSON), the first `make eval` run with
+  the result saved (CLI wiring, `--dry-run`, the API call and two real runs are done). If
   time runs out, the report and evals move later; the local modules are not delayed for them.
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
