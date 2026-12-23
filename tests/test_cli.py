@@ -3,6 +3,7 @@
 The real run gets a fake client (the `fake_api` fixture replaces anthropic.Anthropic in cli.py).
 """
 
+import codecs
 import io
 import json
 from datetime import datetime
@@ -14,6 +15,7 @@ import pytest
 from logcat_digest import __version__, cli
 from logcat_digest.cli import (
     build_parser,
+    decode_input,
     format_redactions,
     format_summary,
     main,
@@ -269,6 +271,109 @@ def test_dry_run_reads_stdin_with_a_broken_byte(monkeypatch, capsys):
 
     out, _ = capsys.readouterr()
     assert out == "1: 12-04 10:00:00.000   100   100 E Acme: bad \ufffd byte\n"
+
+
+# --- input decoding ----------------------------------------------------------------------------
+
+LINE = "12-04 10:00:00.000   100   100 E Acme: café ×3\n"  # non-ASCII, so the encoding matters
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        pytest.param(LINE.encode("utf-8"), LINE, id="utf-8"),
+        pytest.param(codecs.BOM_UTF8 + LINE.encode("utf-8"), LINE, id="utf-8-bom-removed"),
+        pytest.param(codecs.BOM_UTF16_LE + LINE.encode("utf-16-le"), LINE, id="utf-16-le"),
+        pytest.param(codecs.BOM_UTF16_BE + LINE.encode("utf-16-be"), LINE, id="utf-16-be"),
+        pytest.param(b"bad \xff byte", "bad \ufffd byte", id="broken-byte-replaced"),
+        pytest.param(b"", "", id="empty"),
+    ],
+)
+def test_decode_input(data, expected):
+    assert decode_input(data) == expected
+
+
+def utf16_crlf(text: str) -> bytes:
+    """What PowerShell's `>` writes: UTF-16 LE with a BOM and CRLF line ends."""
+    return codecs.BOM_UTF16_LE + text.replace("\n", "\r\n").encode("utf-16-le")
+
+
+def test_dry_run_reads_a_utf16_file_like_utf8(log_path, tmp_path, capsys):
+    # Same payload, line numbers and summary as the UTF-8 file: BOM and "\r" are gone.
+    assert main([log_path, "--dry-run"]) == 0
+    expected = capsys.readouterr()
+
+    utf16_path = tmp_path / "log-utf16.txt"
+    utf16_path.write_bytes(utf16_crlf(DRY_RUN_LOG))
+    assert main([str(utf16_path), "--dry-run"]) == 0
+
+    assert capsys.readouterr() == expected
+
+
+def test_dry_run_reads_utf16_from_stdin(log_path, monkeypatch, capsys):
+    assert main([log_path, "--dry-run"]) == 0
+    expected_out, _ = capsys.readouterr()
+
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(utf16_crlf(DRY_RUN_LOG))))
+    assert main(["--dry-run"]) == 0
+
+    out, _ = capsys.readouterr()
+    assert out == expected_out
+
+
+def test_dry_run_splits_lines_only_on_newline(tmp_path, monkeypatch, capsys):
+    # A form feed inside a message is not a line end: str.splitlines() would split there and
+    # shift every later line number.
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    path = tmp_path / "log.txt"
+    path.write_bytes(
+        b"12-04 10:00:00.000   100   100 E Acme: page\x0cbreak\n"
+        b"12-04 10:00:01.000   100   100 E Acme: next\n"
+    )
+
+    assert main([str(path), "--dry-run"]) == 0
+
+    out, _ = capsys.readouterr()
+    assert out == (
+        "1: 12-04 10:00:00.000   100   100 E Acme: page\x0cbreak\n"
+        "2: 12-04 10:00:01.000   100   100 E Acme: next\n"
+    )
+
+
+NO_RECORDS = [
+    pytest.param(b"", id="empty"),
+    pytest.param(b"hello\nworld\n", id="not-logcat"),
+    # Without a BOM it is read as UTF-8: a NUL after every character, so no line parses.
+    pytest.param(DRY_RUN_LOG.encode("utf-16-le"), id="utf-16-without-bom"),
+]
+
+
+@pytest.mark.parametrize("data", NO_RECORDS)
+def test_dry_run_without_records_exits_1(data, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    path = tmp_path / "log.txt"
+    path.write_bytes(data)
+
+    assert main([str(path), "--dry-run"]) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == (
+        f"logcat-digest: error: no logcat lines found in {path} "
+        "(expected the 'adb logcat -v threadtime' format)\n"
+    )
+
+
+def test_real_run_without_records_makes_no_call(monkeypatch, fake_api, capsys):
+    # stdin, so the message names it; the important part: nothing is paid for.
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"hello\n")))
+
+    assert main([]) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "no logcat lines found in standard input" in err
+    assert fake_api.calls == []
 
 
 def test_dry_run_missing_file_exits_1(tmp_path, capsys):

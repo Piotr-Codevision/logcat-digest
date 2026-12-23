@@ -9,6 +9,7 @@ lives in its own module.
 from __future__ import annotations
 
 import argparse
+import codecs
 import io
 import json
 import os
@@ -49,6 +50,16 @@ KIND_LABELS = {
     "IPV4": "IPv4",
     "IMEI": "IMEI",
 }
+
+
+def decode_input(data: bytes) -> str:
+    """Decode the input by its BOM: UTF-8 (with or without), UTF-16 LE/BE; broken bytes replaced."""
+    # UTF-16 without a BOM is not detected; it parses to no records, which main reports.
+    if data.startswith(codecs.BOM_UTF8):
+        return data.decode("utf-8-sig", errors="replace")
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8", errors="replace")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -246,19 +257,30 @@ def main(argv: list[str] | None = None) -> int:
     if since is not None and until is not None and since >= until:
         parser.error("--since must be before --until")
 
-    # errors="replace": a broken byte becomes "\ufffd" instead of stopping the whole run.
+    # decode_input chooses the encoding by the BOM; a broken byte becomes "\ufffd".
     # OSError covers a missing file, a directory and no permission; the message names the file.
     try:
         if args.input == "-":
-            # The same decoding as for a file. A wrapped stdin (e.g. in tests) is left as is.
-            if isinstance(sys.stdin, io.TextIOWrapper):
-                sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-            records = parse_lines(sys.stdin, year=year)
+            data = sys.stdin.buffer.read()
         else:
-            with open(args.input, encoding="utf-8", errors="replace") as f:
-                records = parse_lines(f, year=year)
+            with open(args.input, "rb") as f:
+                data = f.read()
     except OSError as e:
         print(f"logcat-digest: error: {e}", file=sys.stderr)
+        return 1
+
+    # StringIO splits only on "\n"; str.splitlines() would also split on "\x0b", "\u2028" and
+    # others, and shift the line numbers. The parser strips the "\r" of CRLF.
+    records = parse_lines(io.StringIO(decode_input(data)), year=year)
+    # Empty input, another format, or UTF-16 without a BOM: a digest of nothing is never wanted,
+    # and a real run would pay for it.
+    if not records:
+        source = "standard input" if args.input == "-" else args.input
+        print(
+            f"logcat-digest: error: no logcat lines found in {source} "
+            "(expected the 'adb logcat -v threadtime' format)",
+            file=sys.stderr,
+        )
         return 1
 
     options = FilterOptions(min_level=args.level, tags=tuple(args.tag), since=since, until=until)

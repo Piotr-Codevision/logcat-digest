@@ -121,6 +121,12 @@ what would be sent, and never calls the API (see "Dry run output").
   plus the blocks the rules select (see "Behaviour", point 2). Summarizing a time span is the same
   filter with a time window and no `--tag` (see "Summarizing a time span"). Everything goes
   through redaction and the token budget.
+- Input: a file or stdin, read as bytes and decoded by the BOM: UTF-8 (with or without a BOM)
+  or UTF-16 LE/BE, which is what PowerShell's `>` writes; broken bytes become `\ufffd`. Lines
+  are split only on `\n`, so a form feed or `\u2028` inside a message does not shift the line
+  numbers. Input without a single logcat record (empty, another format, UTF-16 without a BOM)
+  stops with exit code `1` and an error, in every mode: a digest of nothing is never wanted,
+  and a real run would pay for it.
 - Before any API call: lines before/after filtering and the token estimate are shown.
 - Estimate above `--max-tokens-in`: stop with exit code `3` and nothing sent, in every mode;
   never send silently. There is no interactive "send anyway?" question: the log usually arrives
@@ -498,7 +504,7 @@ Because another project will import the local modules:
 | 1 | **Parser** with tests on emulator logs, including continuation lines. | Core done, 11 tests green. Open: orphan lines before the first record, `02-29` without a year, blank lines (documented + tested). |
 | 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Summarizing a time span needs no separate mode (see "Summarizing a time span"). |
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; tests on the fixture, known limits as expected failures. Printing the list for `--show-redacted` is CLI work (milestone 4). |
-| 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin read with broken bytes replaced; tested without an API key. No window mode: a time window without a tag does it. |
+| 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin decoded by the BOM (UTF-8 or UTF-16), broken bytes replaced; no records exits 1; tested without an API key. No window mode: a time window without a tag does it. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done in code, tested with a fake client: `schema.py` (`DIGEST_JSON_SCHEMA` built from the constants, `digest_from_dict` with path-named errors and the severity sort, `digest_to_dict` with the version first); `llm.py` (`select_model`, the system prompt, `build_request` with `output_config`, `read_response` checking the stop reason before the content, `summarize`, the line-number check); a real run in the CLI: key only from `ANTHROPIC_API_KEY`, the same offline budget check as the dry run with no prompt, the digest as JSON on stdout, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1. Open: the first run against the real API. |
 | 6 | **Report** (Markdown and JSON). | Next. Until then a real run prints JSON with or without `--json`. |
 | 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned. First checks for `simulator_medium_phone_api_37`: one critical `anr` issue for `com.android.vending` citing line 479; at most `MAX_ISSUES` issues; no line number that was not sent. |
@@ -758,7 +764,7 @@ shows (line numbers in that file):
   so January sorts before December and a time window across midnight is wrong. Possible fix:
   add a year when the month goes down. Not in v1.
 - Substring vs regex in `match`: is plain substring plus an explicit `regex: true` enough?
-- Input encoding: a capture written by PowerShell's `>` is UTF-16 with a BOM. Today it is read
-  as UTF-8 with broken bytes replaced, so no line parses: `lines: 0 -> 0`, exit 0, and a real
-  run would pay for a call on an empty log. Options: decode by the BOM (UTF-8, UTF-16 LE/BE),
-  and in any case stop with an error when a non-empty input gives no records.
+- Input encoding: decided. The input is read as bytes and decoded by its BOM (UTF-8 with or
+  without a BOM, UTF-16 LE/BE, as PowerShell's `>` writes it); broken bytes are replaced. Input
+  with no records, including empty input and UTF-16 without a BOM, exits 1 before any call
+  (see "CLI behaviour").
