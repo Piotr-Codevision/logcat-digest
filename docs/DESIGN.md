@@ -619,6 +619,110 @@ line 3 without any way to check it.
 - How the report shows that a hypothesis was checked with extra lines ("confirmed by lines …",
   "rejected").
 
+### Rules for native service crashes, restart loops and shutdown
+
+**Idea.** Built-in rules for what `init` logs when a native service dies, so a native crash is
+covered like a Java crash (`crash`) and an ANR (`anr`). The idea comes from a log of a real
+system, which is not stored here (see "Test data"). The sample below is hand-written with made-up
+names, pids and times, and only shows the shape of the lines:
+
+```
+03-14 10:20:05.118     1     1 I init    : Service 'acme_vehiclesvc' (pid 4101) received SIGSEGV
+03-14 10:20:05.118     1     1 I init    : Sending SIGKILL to service 'acme_vehiclesvc' (pid 4101) process group...
+03-14 10:20:05.115  3200  3230 D AcmeHealth: onCrashDetected type=CRASH process=/vendor/bin/acme_vehiclesvc pid=4101
+03-14 10:20:05.121     1     1 I init    : Untracked process (pid: 4150 name: (crash_dump64) ppid: 1 pgrp: 4149 state: Z) exited with status 0
+03-14 10:20:05.122     1     1 I init    : starting service 'acme_vehiclesvc'...
+03-14 10:20:05.136     1     1 I init    : ... started service 'acme_vehiclesvc' has pid 4155
+03-14 10:22:41.300     1     1 I init    : Service 'acme_vehiclesvc' (pid 4390) received SIGTERM
+03-14 10:22:41.300     1     1 I init    : Sending SIGKILL to service 'acme_vehiclesvc' (pid 4390) process group...
+03-14 10:22:43.210     1     1 I init    : Calling /system/bin/vdc volume shutdown
+03-14 10:22:43.250     1     1 I init    : Sending SIGKILL to service 'vold' (pid 470) process group...
+```
+
+**Emulator capture.** `evals/cases/simulator_medium_phone_api_37_2_native_crash.txt`: a
+Google APIs image (API 37, `userdebug`), `adb root`, `kill -SEGV` on the sensors HAL
+(`vendor.sensors-hal-multihal`, pid 506), captured with `-b main,system,crash,kernel`. What it
+shows (line numbers in that file):
+
+- The tombstone comes **first** in the file: `F libc: Fatal signal 11 (SIGSEGV), code 0
+  (SI_USER from pid 6080, uid 0)` (842), the `F DEBUG` report from `*** *** ***` (848) to the
+  backtrace (876), all with the pid/tid of `crash_dump64` (6084), then `E tombstoned: Tombstone
+  written to: tombstone_00` (879).
+- The `init` lines come **51 lines later**, though their timestamps are earlier (`.909` after
+  `.918`): adb prints each buffer in chunks. `Service 'vendor.sensors-hal-multihal' (pid 506)
+  received SIGSEGV` (893), `Sending SIGKILL …` (895), `starting service …` (900), `… started
+  service … has pid 6092` (903). In the kernel buffer `init` has pid/tid 0/0, not 1/1.
+- The framework side: `W SensorService: Sensors HAL died, attempting to reconnect`.
+- Zombie lines (`crash_dump64`, the old process, `pbtombstone`) as expected.
+- With the current rules: 0 hits for `crash` and `anr`, so nothing marks the crash.
+
+**Candidates.**
+
+1. **`native_service_crash`** (now): tag `init`, message regex
+   `Service '[^']+' \(pid \d+\) received SIG(SEGV|ABRT|BUS|FPE|ILL|SYS|TRAP)` with
+   `regex=True`; `min_level=None`, because `init` logs it at level I (severity is not the log
+   level); `always_keep=True`; `follow=False` with `after` 12. In the capture the restart line
+   is exactly 10 records after the trigger; 12 leaves a margin. `follow` does not fit: `init`
+   logs all the time and has pid/tid 0/0 in the kernel buffer. Wording confirmed on API 37.
+2. **`tombstone`** (now, replaces the TODO in `rules.py`): trigger on tag `DEBUG`, message
+   `*** *** ***`, `min_level="F"`; `follow=True`, because every report line has the pid/tid of
+   `crash_dump64` and the tag `DEBUG`, so `follow` finds the end of the report; `before` about 6
+   records, to keep the `F libc: Fatal signal` line; `always_keep=True`. Needed because the
+   tombstone comes before the `init` line, so candidate 1 never sees it. Alternative to
+   `before`: a small separate rule on tag `libc`, message `Fatal signal`, `min_level="F"`.
+3. **`service_restart_loop`** (later, `kind="repeat"`): the same trigger N times for the same
+   service within T. In the sample the service has pid 4155 after the restart but pid 4390 at
+   shutdown, so it crashed again in between. Needs `find_repeat_blocks`, like the boot-loop
+   rule. The emulator capture has a free example of an app-level loop: the NFC process
+   (`com.google.android.nfc`) dies about every 3 s (`E libnfc_nci: Exit current process to
+   recover`, then `I ActivityManager: Process … has died`), 12 times, because the emulator has
+   no NFC HAL. That loop goes through the framework, not `init`, so it needs a different
+   trigger.
+4. **`shutdown` marker** (later, not `always_keep`): `Calling /system/bin/vdc volume shutdown`
+   marks the start of an orderly shutdown. Context for the model, not an issue by itself.
+5. **Vendor crash monitors** (like `AcmeHealth` in the sample): not built-in. An example for the
+   configuration file (milestone 8).
+
+**Not rules.**
+
+- `received SIGTERM` / `Sending SIGKILL` in general: during a shutdown `init` stops every service
+  this way. A rule on them would turn every reboot into critical issues; only the crash signals
+  in candidate 1 count.
+- `Untracked process … state: Z … will not be reaped`: zombie cleanup, noise. It only confirms
+  that `crash_dump64` ran, so a tombstone was probably written.
+- `exited with status 255` of a oneshot service: ambiguous; at most a low-priority rule, never
+  `always_keep`.
+
+**Open points.**
+
+- Capturing: a Google Play image refuses `adb root` (production build); use a Google APIs
+  image. Capture with `adb logcat -d -b main,system,crash,kernel`: the `init` lines are in the
+  kernel buffer, the tombstone in the crash buffer. A capture written by PowerShell's `>` is
+  UTF-16 with CRLF; convert it to UTF-8 before storing it (see "Open design questions" for the
+  CLI side).
+- Wording across Android versions: older versions may log `killed by signal 11` instead of
+  `received SIGSEGV` (not checked; only API 37 is confirmed). Confirm on another image before
+  fixing the regex.
+- One block or two: the tombstone and the `init` lines of the same crash are two blocks, far
+  apart in the file. Fine for the model (it sees both, with line numbers), but should the
+  digest link them (same pid, 506)?
+- A signal sent with `kill` is visible: `SI_USER from pid …, uid …` is in the `F libc: Fatal
+  signal` line and in the `F DEBUG` signal line, not only in the full tombstone. A real crash
+  has a fault code (e.g. `SEGV_MAPERR`) instead. Should the prompt mention it, so the digest
+  can say "the process was killed by a signal from pid …" instead of "it crashed"?
+- Timestamps are not in order across buffers (see the capture). Check that the time filter and
+  block extraction do not assume sorted times; a time window must still find the `init` lines
+  that come after later timestamps.
+- `after` 12 is from one capture with little activity. On a busy system other `init` lines
+  may push the restart lines out of the block. A time-based end ("records within 1 s of the
+  trigger") would fit better. Belongs to the open question on rule context and block ends.
+- Budget: the capture is about 64k tokens after filtering, mostly 82 copies of the same
+  `W AiAiFed` warning with its stack trace (820 lines). Collapsing catches only identical
+  single lines, not repeated multi-line blocks. For the eval case, a time window or
+  `--level E` keeps it under the budget until that is solved.
+- The IMEI pattern redacted a version number (`264010405100800` in a module version list,
+  line 30). Too much redaction is harmless, but it is a known limit to note in "Redaction".
+
 ## Open design questions (for brainstorming)
 
 - Token estimate in a real run: decided. The offline estimate, as in `--dry-run` (see "Dry run
@@ -654,3 +758,7 @@ line 3 without any way to check it.
   so January sorts before December and a time window across midnight is wrong. Possible fix:
   add a year when the month goes down. Not in v1.
 - Substring vs regex in `match`: is plain substring plus an explicit `regex: true` enough?
+- Input encoding: a capture written by PowerShell's `>` is UTF-16 with a BOM. Today it is read
+  as UTF-8 with broken bytes replaced, so no line parses: `lines: 0 -> 0`, exit 0, and a real
+  run would pay for a call on an empty log. Options: decode by the BOM (UTF-8, UTF-16 LE/BE),
+  and in any case stop with an error when a non-empty input gives no records.
