@@ -549,6 +549,76 @@ deliberately last and must not take time away from the MCP server.
 8. A rule that fails to match is visible: the stats list every rule with its hit count, including
    zero.
 
+## Potential enhancements (ideas, not planned)
+
+Ideas worth keeping, with their known issues. None of them is in the milestones; each one needs a
+decision here before it gets a milestone.
+
+### Model-requested log lines (opt-in exploration)
+
+**Idea.** Let the model ask for more log lines when it needs evidence: to confirm or reject a
+hypothesis, or to fill a gap it can see. Example from the first eval case: the filter dropped the
+`Killing … bg anr` (537) and `Completed ANR` (541) lines, and one hypothesis linked the ANR to
+line 3 without any way to check it.
+
+**Shape, if built.**
+
+- Off by default: `--explore N` allows at most N tool rounds; `0` (the default) is today's
+  single call.
+- One tool, `get_log_lines`, with three modes: around a line (`line`, `before`, `after`), by tag
+  (`tag`, `since`, `until`), by time (`since`, `until`).
+- Limits enforced by the code, not by the prompt: at most 100 lines per call and a total token
+  budget for all tool results. When the budget is used up, the tool answers "budget exhausted,
+  answer now" instead of returning lines.
+- Every result goes through the existing pipeline: parsed records, the same filter options, the
+  **same** `Redactor` instance (so `<IPV4_1>` keeps its meaning across turns), `format_records`.
+  The set of sent line numbers grows with each result, so the line-number check still works.
+- The usage line reports the total for all turns and the number of rounds.
+- Tests: a fake client that returns a scripted sequence (tool call, tool call, final answer),
+  like `fake_api` today.
+- Evals: the same cases with and without `--explore`, comparing grades and cost. The feature
+  stays only if it measurably improves the digest.
+
+**Issues.**
+
+1. **Design principle.** It reverses "Workflow, not agent" (see "Design assumptions"): the model
+   would decide what happens next. Building it means replacing that principle with "workflow by
+   default, opt-in exploration", as a recorded decision.
+2. **Privacy.** A second way for text to leave the machine: lines the user never saw in a dry
+   run, chosen by the model, often from outside the filter, where unexpected secrets are more
+   likely. Redaction is best effort, so more lines sent means more risk.
+3. **Cost grows with every turn.** Each turn resends the whole conversation. With the eval case
+   (~17.5k input tokens), 3 rounds cost about 4 × 17.5k ≈ 70k input tokens, even if each tool
+   result is only 1,000 tokens. A per-call cap controls the small part; the budget must cover the
+   total (roughly the estimate × (rounds + 1) plus all results). Prompt caching would then matter.
+4. **`--dry-run` cannot show what will be sent.** The model chooses at run time. A dry run can
+   only show the first payload, the tool definition and the worst-case budget. Keeping the
+   feature off by default keeps the dry-run promise for normal runs.
+5. **Less predictable runs.** Results vary more between runs, and they are harder to test and
+   grade. Without the evals (milestone 7) there is no way to tell whether it helps.
+6. **Overlap with the `adb` MCP server.** That server plus Claude Code is already an agent that
+   can fetch more lines interactively. Possible split: logcat-digest makes a cheap, predictable
+   one-shot digest; interactive investigation goes through the MCP server.
+
+**Open points.**
+
+- Cheaper alternative first: does extending the `anr` rule's block to `Killing … anr` and
+  `Completed ANR` close the known gap without a tool? Only gaps that rules cannot predict justify
+  the tool.
+- Budget model: one flag for the total extra tokens, or separate caps (rounds, lines per call,
+  tokens)? How the over-budget exit (3) works when the limit is reached in the middle of a run.
+- Can structured output (`output_config`) and tools be used in the same request, or does the
+  final answer need a separate call? Check the current API documentation before designing.
+- Thinking blocks must be passed back unchanged between turns; check what this means for the
+  default model.
+- Forced tool choice is not available on current models, so the model decides on its own
+  whether to call the tool. A guard against repeated or useless calls (the same range twice,
+  an empty result) is needed.
+- Which records the tool may return: only those that pass the level/tag/time options of the run,
+  or any record of the log? The second is more useful and riskier.
+- How the report shows that a hypothesis was checked with extra lines ("confirmed by lines …",
+  "rejected").
+
 ## Open design questions (for brainstorming)
 
 - Token estimate in a real run: decided. The offline estimate, as in `--dry-run` (see "Dry run
