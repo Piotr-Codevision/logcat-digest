@@ -2,8 +2,8 @@
 
 import pytest
 
-from logcat_digest.report import format_issue, format_lines
-from logcat_digest.schema import Issue
+from logcat_digest.report import format_digest, format_hypothesis, format_issue, format_lines
+from logcat_digest.schema import Digest, Hypothesis, Issue
 
 
 @pytest.mark.parametrize(
@@ -61,3 +61,55 @@ def test_format_issue_keeps_the_description_on_one_line(description):
         "1. **critical** · anr · `ActivityManager` · ×1 · line 479",
         "   Input dispatching timed out.",
     ]
+
+
+def test_format_hypothesis():
+    assert format_hypothesis(Hypothesis("A lock.\nOn main.", (479, 495))) == (
+        "- A lock. On main. (lines 479, 495)"
+    )
+    assert format_hypothesis(Hypothesis("A slow disk.", ())) == (
+        "- A slow disk. (no evidence in the log)"
+    )
+
+
+def test_format_digest():
+    digest = Digest(
+        summary="The app froze for 5 s after a slow start.\n",
+        issues=(
+            issue(),
+            Issue("minor", "warning", "Choreographer", 3, (120, 188), "Skipped frames."),
+        ),
+        hypotheses=(
+            Hypothesis("The main thread waits on a lock.", (479, 495)),
+            Hypothesis("A slow disk during boot.", ()),
+        ),
+    )
+    assert format_digest(digest) == (
+        "# Log digest\n"
+        "\n"
+        "The app froze for 5 s after a slow start.\n"
+        "\n"
+        "## Issues (2)\n"
+        "\n"
+        "1. **critical** · anr · `ActivityManager` · ×1 · line 479\n"
+        "   ANR in com.example.app: input dispatching timed out.\n"
+        "2. **minor** · warning · `Choreographer` · ×3 · lines 120, 188\n"
+        "   Skipped frames.\n"
+        "\n"
+        "## Hypotheses\n"
+        "\n"
+        "- The main thread waits on a lock. (lines 479, 495)\n"
+        "- A slow disk during boot. (no evidence in the log)\n"
+    )
+
+
+def test_format_digest_of_a_clean_log():
+    """No issues: a clear sentence; no hypotheses: no section."""
+    assert format_digest(Digest("Nothing unusual.", (), ())) == (
+        "# Log digest\n\nNothing unusual.\n\n## Issues (0)\n\nNo issues found.\n"
+    )
+
+
+def test_format_digest_with_hypotheses_but_no_issues():
+    out = format_digest(Digest("Quiet.", (), (Hypothesis("A guess.", ()),)))
+    assert "No issues found.\n\n## Hypotheses\n\n- A guess." in out

@@ -4,13 +4,15 @@ Command-line tool that filters Android logcat locally, redacts sensitive data an
 Claude API (the cheapest model by default) for a short summary: what happened, what is most
 serious, and where to look in the log.
 
-> **Status: early development.** Filtering, redaction, the dry run and the API call work and are
-> tested; a real run prints the digest as JSON. Next: a readable Markdown report and graded evals.
+> **Status: early development.** Filtering, redaction, the dry run, the API call and the
+> Markdown report work and are tested. Next: graded evals.
 
 ## Usage
 
 ```sh
-adb logcat -d | logcat-digest              # digest of warnings and errors, as JSON on stdout
+adb logcat -d | logcat-digest              # digest of warnings and errors, Markdown on stdout
+adb logcat -d | logcat-digest --json       # the same digest as JSON
+logcat-digest crash.txt > digest.md        # save the report; the summary and usage stay on screen
 logcat-digest crash.txt --level E          # errors and fatals only
 logcat-digest crash.txt --since "12-04 15:49:00" --until "12-04 15:50:00"   # a time window
 logcat-digest crash.txt --dry-run          # what would be sent, and the token estimate; no API call
@@ -24,6 +26,28 @@ token usage, warnings and errors go to stderr. Exit codes: `0` ok, `1` runtime o
 The input is a file or stdin in the `threadtime` format (the `adb logcat` default), UTF-8 or
 UTF-16 with a BOM (what PowerShell's `>` writes). Input without a single logcat line stops with
 exit code `1`. The model is `--model`, else `LOGCAT_DIGEST_MODEL`, else the cheapest model.
+
+Example (shortened, from an emulator log):
+
+```markdown
+# Log digest
+
+The log captures an ANR in com.android.vending, triggered by a SIM_STATE_CHANGED broadcast ...
+
+## Issues (8)
+
+1. **critical** · anr · `com.android.vending` · ×1 · lines 479, 480, 481
+   ActivityManager reported an ANR in com.android.vending (PID 2233) because ...
+2. **major** · error · `system_server` · ×8 · lines 159, 222
+   system_server repeatedly failed to resolve resource IDs in package ID 7f ...
+
+## Hypotheses
+
+- The vending ANR likely stems from the heavy system CPU load, ... (lines 3, 479, 490)
+```
+
+Each issue shows severity, kind, component, how often it occurs and the lines to look at.
+Hypotheses are the model's guesses; one without lines says `(no evidence in the log)`.
 
 ## How it works
 
@@ -41,6 +65,7 @@ exit code `1`. The model is `--model`, else `LOGCAT_DIGEST_MODEL`, else the chea
    8 issues ordered by severity with line numbers, and hypotheses clearly marked as hypotheses.
    Actual token usage is printed after every call, and a line number in the answer that was not
    sent is reported as a warning.
+6. **Report** the result as Markdown, or as JSON with `--json`.
 
 ## Installation (development)
 
@@ -105,7 +130,9 @@ Test logs follow the rules in [`tests/fixtures/README.md`](tests/fixtures/README
 - Only identical consecutive lines are collapsed; a repeated multi-line warning still counts in
   full.
 - No rules yet for native crashes, restart loops or boot loops.
-- `--json` is accepted, but a real run prints JSON either way until the Markdown report exists.
+- The report lists the first line of each piece of evidence, not line ranges.
+- `--dry-run --json` is not supported yet.
+- The model's answers can contain mistakes: check the cited lines before acting on them.
 
 ## License
 

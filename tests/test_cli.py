@@ -24,6 +24,8 @@ from logcat_digest.cli import (
 from logcat_digest.filters import FilterStats
 from logcat_digest.llm import Usage
 from logcat_digest.redact import Redaction
+from logcat_digest.report import format_digest
+from logcat_digest.schema import digest_from_dict
 
 # The fake values live with the redaction tests; pytest puts tests/ on sys.path.
 from test_redact import FAKE_VALUES
@@ -477,8 +479,21 @@ def test_format_summary_takes_dry_run_only_by_name():
 # one again (pytest sets fixtures up in the order of the parameters).
 
 
-def test_real_run_prints_the_digest_as_json(log_path, fake_api, capsys):
+def test_real_run_prints_the_digest_as_markdown(log_path, fake_api, capsys):
     assert main([log_path]) == 0
+
+    out, err = capsys.readouterr()
+    # stdout is the report and nothing else: exactly what report.py renders, one final "\n".
+    assert out == format_digest(digest_from_dict(REAL_ANSWER))
+    assert out.startswith("# Log digest\n\n" + REAL_ANSWER["summary"])
+    assert not out.endswith("\n\n")
+    assert len(fake_api.calls) == 1
+    assert "usage:" not in out
+    assert err.endswith("usage:    1,200 in, 300 out (model claude-haiku-5-5)\n")
+
+
+def test_real_run_prints_the_digest_as_json(log_path, fake_api, capsys):
+    assert main([log_path, "--json"]) == 0
 
     out, err = capsys.readouterr()
     digest = json.loads(out)  # stdout is the JSON and nothing else
@@ -594,7 +609,7 @@ def test_real_run_warns_about_lines_that_were_not_sent(log_path, fake_api, capsy
     # Line 2 is the I line the default level drops, so the model never saw it; 40 does not exist.
     answer = dict(REAL_ANSWER, hypotheses=[{"statement": "A guess.", "line_numbers": cited}])
     fake_api.response = fake_message(answer)
-    assert main([log_path]) == 0  # the digest is still shown
+    assert main([log_path, "--json"]) == 0  # the digest is still shown
 
     out, err = capsys.readouterr()
     assert json.loads(out)["hypotheses"][0]["line_numbers"] == cited

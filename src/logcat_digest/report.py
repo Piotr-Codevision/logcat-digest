@@ -1,11 +1,9 @@
 """Render the structured result as Markdown for the terminal."""
 
-# Later, not in version 1: line ranges ("lines 6-12"). A Digest holds only the first line of each
-# piece of evidence; ranges need the filter's blocks, and Block.last_line and
-# KeptRecord.last_line_no are the FIRST line of the last record, so its continuation lines must be
-# added to show the real end.
+# Cited lines are listed as the model gave them (the first line of each piece of evidence). Line
+# ranges are an idea for later: DESIGN.md, "Potential enhancements", "Line ranges in the report".
 
-from logcat_digest.schema import Issue
+from logcat_digest.schema import Digest, Hypothesis, Issue
 
 
 def format_lines(numbers: tuple[int, ...]) -> str:
@@ -17,13 +15,36 @@ def format_lines(numbers: tuple[int, ...]) -> str:
     return "lines " + ", ".join(str(n) for n in numbers)
 
 
+def one_line(text: str) -> str:
+    """The model's text on one line: each run of whitespace (line breaks, tabs) becomes a space."""
+    return " ".join(text.split())
+
+
 def format_issue(number: int, issue: Issue) -> str:
     """One numbered issue: a header line, then the description indented under it."""
     header = (
         f"{number}. **{issue.severity}** · {issue.kind} · `{issue.component}` · "
         f"×{issue.count} · {format_lines(issue.line_numbers)}"
     )
-    # split() also removes "\r", tabs and repeated spaces, so the item keeps its two lines.
-    description = " ".join(issue.description.split())
     # Three spaces put the description inside the numbered item ("1. " is three characters).
-    return f"{header}\n   {description}"
+    return f"{header}\n   {one_line(issue.description)}"
+
+
+def format_hypothesis(hypothesis: Hypothesis) -> str:
+    """One hypothesis as a list item, with its evidence: "- A lock. (line 479)"."""
+    return f"- {one_line(hypothesis.statement)} ({format_lines(hypothesis.line_numbers)})"
+
+
+def format_digest(digest: Digest) -> str:
+    """The whole digest as Markdown, ending with one "\\n"."""
+    parts = ["# Log digest", digest.summary.strip(), f"## Issues ({len(digest.issues)})"]
+    if digest.issues:
+        items = (format_issue(n, issue) for n, issue in enumerate(digest.issues, start=1))
+        parts.append("\n".join(items))
+    else:
+        parts.append("No issues found.")
+    if digest.hypotheses:
+        parts.append("## Hypotheses")
+        parts.append("\n".join(format_hypothesis(h) for h in digest.hypotheses))
+    # A blank line between the parts: Markdown needs one after each heading.
+    return "\n\n".join(parts) + "\n"

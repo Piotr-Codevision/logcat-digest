@@ -95,7 +95,7 @@ what would be sent, and never calls the API (see "Dry run output").
 | `redact.py` | Best-effort masking of e-mails, IPv4/IPv6, MAC addresses, IMEI, and labelled secrets (tokens, keys, passwords, serials, SSIDs). Deterministic placeholders (e.g. `<IPV4_1>`) so the model can still tell values apart. Returns what was masked for `--show-redacted`. See "Redaction". | kept records → redacted copies + redaction list |
 | `llm.py` | Everything that talks to the API: model selection (`--model`, `LOGCAT_DIGEST_MODEL`, default cheapest), input token estimate, formatting the kept records into the text that is sent (shared with `--dry-run`, see "Dry run output"), the request with the system prompt, structured output, reading actual usage. API key only from `ANTHROPIC_API_KEY`; formatting and the estimate need neither the key nor the network. | redacted records → payload text → `Digest` + usage |
 | `schema.py` | The result contract shared by `llm.py`, `report.py` and evals: `Digest(summary, issues, hypotheses)`, the JSON schema sent to the API, and the checks that turn the model's JSON into a `Digest`. See "Result schema". | model JSON ↔ `Digest` |
-| `report.py` | Render a `Digest` as terminal Markdown, plus a footer with line reduction and token usage. JSON output is a direct dump of the schema. | `Digest` + stats → text |
+| `report.py` | Render a `Digest` as Markdown: title, summary, numbered issues (severity, kind, component, count, cited lines, then the description), hypotheses with their lines. The model's text is put on one line, so a line break cannot break the layout. The line reduction and token usage are not part of it: the CLI prints them to stderr, so stdout stays the report alone. JSON output is `schema.digest_to_dict`. | `Digest` → text |
 
 ## CLI behaviour
 
@@ -133,6 +133,30 @@ what would be sent, and never calls the API (see "Dry run output").
   on stdin (`adb logcat -d | logcat-digest`), so there is no keyboard to answer, and a script
   must never wait for one. Raising `--max-tokens-in` is the explicit "yes". The dry run and the
   real run stop at the same point (see "Dry run output", points 5 and 6).
+- Output of a real run: the report as Markdown on stdout, or with `--json` the digest as JSON
+  (see "Result schema", point 9). Only the result goes to stdout, so `> digest.md` saves the
+  report alone; the summary, the usage line and warnings go to stderr in both formats.
+  Example (shortened, from the eval case):
+
+  ```
+  # Log digest
+
+  The log captures an ANR in com.android.vending, triggered by a SIM_STATE_CHANGED broadcast ...
+
+  ## Issues (8)
+
+  1. **critical** · anr · `com.android.vending` · ×1 · lines 479, 480, 481
+     ActivityManager reported an ANR in com.android.vending (PID 2233) because ...
+
+  ## Hypotheses
+
+  - The vending ANR likely stems from the heavy system CPU load, ... (lines 3, 479, 490)
+  ```
+
+  No issues: `No issues found.`; no hypotheses: the section is left out. A hypothesis without
+  lines shows `(no evidence in the log)`. The numbers are listed as the model gave them (the
+  first line of each piece of evidence); ranges are an idea for later (see "Potential
+  enhancements").
 - Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget
   exceeded (also in `--dry-run`).
 
@@ -511,8 +535,8 @@ Because another project will import the local modules:
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; tests on the fixture, known limits as expected failures. Printing the list for `--show-redacted` is CLI work (milestone 4). |
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin decoded by the BOM (UTF-8 or UTF-16), broken bytes replaced; no records exits 1; tested without an API key. No window mode: a time window without a tag does it. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done in code, tested with a fake client: `schema.py` (`DIGEST_JSON_SCHEMA` built from the constants, `digest_from_dict` with path-named errors and the severity sort, `digest_to_dict` with the version first); `llm.py` (`select_model`, the system prompt, `build_request` with `output_config`, `read_response` checking the stop reason before the content, `summarize`, the line-number check); a real run in the CLI: key only from `ANTHROPIC_API_KEY`, the same offline budget check as the dry run with no prompt, the digest as JSON on stdout, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1. Acceptance criteria 3–5 tested (criterion 5 end to end: no fake value of the redaction fixture in the dry-run payload or in the whole request). Real runs (2026-12-22) on `simulator_medium_phone_api_37`: the estimate changed to characters / 2 after the first run (8,783 estimated, 17,461 actual), and the prompt asks for at most `MAX_ISSUES` (8) issues after it returned 26; the second run gave 7 issues, the ANR first, no line number that was not sent, estimate 0.9% high. Done. Known quality gaps for the evals and the prompt: a hypothesis with wrong evidence, guesses in descriptions, `count` counting lines instead of occurrences. |
-| 6 | **Report** (Markdown and JSON). | Next. Until then a real run prints JSON with or without `--json`. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Planned. First checks for `simulator_medium_phone_api_37`: one critical `anr` issue for `com.android.vending` citing line 479; at most `MAX_ISSUES` issues; no line number that was not sent. |
+| 6 | **Report** (Markdown and JSON). | Done: `report.py` (`format_lines`, `format_issue`, `format_hypothesis`, `format_digest`, the model's text put on one line) with exact-output tests; a real run prints Markdown, `--json` prints JSON; the usage and warnings stay on stderr; `--dry-run --json` is still a usage error. Real run (2026-12-26) on `simulator_medium_phone_api_37`: the layout as designed, 8 issues with the ANR first and critical, all 27 cited lines checked against the log, no line number that was not sent, 17,532 input tokens (estimate 0.9% high), 3,016 output tokens (5,244 in the first run). New quality gap: an issue that repeats another's evidence (CPU pressure from the ANR report as a separate `major` issue). Line ranges moved to the ideas. |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Next. First checks for `simulator_medium_phone_api_37`: one critical `anr` issue for `com.android.vending` citing line 479; at most `MAX_ISSUES` issues; no line number that was not sent. Known gaps to measure (milestones 5 and 6): a hypothesis with wrong evidence, guesses in descriptions, `count` counting lines instead of occurrences, an issue that repeats another's evidence, severity above the visible impact. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
@@ -534,9 +558,9 @@ deliberately last and must not take time away from the MCP server.
   fit, redaction moves first: the MCP server can start with parser and filters.
 - **Then:** logcat-digest is only used as a library by the MCP server. Changes
   here are limited to what that server needs (a stable public surface of the three modules).
-- **Next:** the report (Markdown, and `--json` choosing JSON), the first `make eval` run with
-  the result saved (CLI wiring, `--dry-run`, the API call and two real runs are done). If
-  time runs out, the report and evals move later; the local modules are not delayed for them.
+- **Next:** the evals and the first `make eval` run with the result saved (CLI wiring,
+  `--dry-run`, the API call, the report and three real runs are done). If time runs out, the
+  evals move later; the local modules are not delayed for them.
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)
@@ -565,6 +589,18 @@ deliberately last and must not take time away from the MCP server.
 
 Ideas worth keeping, with their known issues. None of them is in the milestones; each one needs a
 decision here before it gets a milestone.
+
+### Line ranges in the report
+
+Show evidence as ranges ("lines 479-511") instead of first lines only.
+
+- A `Digest` holds only the first line of each piece of evidence, as the model gives it. Ranges
+  need the filter's blocks (or the collapsed records) next to the digest, so `format_digest`
+  would take more than the `Digest`.
+- `Block.last_line` and `KeptRecord.last_line_no` are the first line of the last record; its
+  continuation lines must be added to show the real end (see "Behaviour", point 1).
+- Open: map a cited line to the block that contains it, or only widen collapsed records
+  (`2-4 (×3)`)? Is a range worth more to the reader than the list the model chose?
 
 ### Model-requested log lines (opt-in exploration)
 

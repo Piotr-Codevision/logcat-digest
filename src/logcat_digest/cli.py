@@ -2,8 +2,8 @@
 
 The pipeline is parse -> filter -> redact -> LLM -> report. --dry-run runs it up to the payload
 and shows what would be sent, with no API call. A real run sends the payload and prints the
-digest as JSON (the Markdown report comes with milestone 6). No business logic here: each stage
-lives in its own module.
+digest as Markdown, or as JSON with --json. No business logic here: each stage lives in its own
+module.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from logcat_digest.llm import (
 )
 from logcat_digest.parser import parse_lines
 from logcat_digest.redact import KINDS, Redaction, redact_records
+from logcat_digest.report import format_digest
 from logcat_digest.rules import BUILTIN_RULES
 from logcat_digest.schema import digest_to_dict
 
@@ -98,7 +99,9 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: 20000)",
     )
     p.add_argument("--model", help="model ID (default: LOGCAT_DIGEST_MODEL or the cheapest model)")
-    p.add_argument("--json", action="store_true", help="print the structured result as JSON")
+    p.add_argument(
+        "--json", action="store_true", help="print the result as JSON instead of Markdown"
+    )
     p.add_argument(
         "--dry-run",
         action="store_true",
@@ -243,8 +246,8 @@ def main(argv: list[str] | None = None) -> int:
     """Run the CLI; returns the exit code: 0 ok, 1 runtime error, 2 usage error, 3 over budget.
 
     stdout gets one thing only: the payload in a dry run (no API call, no key needed), the
-    digest as JSON in a real run. The summary, --show-redacted, the usage, warnings and errors go
-    to stderr. Over budget, nothing is sent in either mode.
+    digest in a real run (Markdown, or JSON with --json). The summary, --show-redacted, the usage,
+    warnings and errors go to stderr. Over budget, nothing is sent in either mode.
     """
     parser = build_parser()
     args = parser.parse_args(argv)  # a bad argument: argparse prints the usage, exits with 2
@@ -338,8 +341,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"logcat-digest: API error: {e}", file=sys.stderr)
         return 1
 
-    # ensure_ascii=False keeps non-ASCII text such as "×" readable.
-    print(json.dumps(digest_to_dict(digest), indent=2, ensure_ascii=False), file=sys.stdout)
+    if args.json:
+        # ensure_ascii=False keeps non-ASCII text such as "×" readable.
+        print(json.dumps(digest_to_dict(digest), indent=2, ensure_ascii=False), file=sys.stdout)
+    else:
+        print(format_digest(digest), end="", file=sys.stdout)  # it ends with its own "\n"
     print(format_usage(usage, model), end="", file=sys.stderr)
 
     # A made-up line number is a warning, not an error: the digest is shown, the warning says
