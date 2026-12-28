@@ -1,0 +1,48 @@
+{
+  "notes": [
+    "Emulator capture, 551 lines, about 2 s (12-04 15:49:57.930 to 15:49:59.905). Default options: 228 lines sent, ~17.7k tokens.",
+    "The one real problem: ANR in com.android.vending (PID 2233), a SIM_STATE_CHANGED broadcast its SimStateReceiver did not finish (479-481). The ANR report runs to 511.",
+    "The ANR report also holds the context: CPU pressure some avg10=64.15 (490), 96% total CPU, 81% kernel (507), surfaceflinger 85% (499), system_server 77% (500), launcher 54% (501). Memory pressure is low (487). This is the ANR's evidence, not a separate problem.",
+    "Line 3 (binder state query for pid 2233 failed) is the ANR's stack dump starting; the dump lines 56-211, the dump file 448, the kill 'bg anr' 537 and 'Completed ANR' 541 are level I and NOT sent.",
+    "No crash: no FATAL EXCEPTION, no Fatal signal; 'tombstoned: received crash request for pid 2233' (190) is the ANR's Java stack dump and is not sent.",
+    "Everything else is routine emulator noise: system_server 'No package ID 7f' (159-162, 222-225), launcher invalid resource ID 0x0 and widget inflation (4, 8-9, 231), ConsumerBase abandoned (6, 79, 181, 449), SetupWizard partner provider missing (170, 214, 217, 251), SmsApplication appop fixing (61-62, 193, 299, 369), Phenotype 29503 (88, 104-105), RoleControllerServiceImpl (249, 367, 544), AppOps VCN (533, 535). None has a visible effect; minor at most."
+  ],
+  "args": [],
+  "max_issues": 8,
+  "summary_mentions": ["vending"],
+  "first_issue": {
+    "kinds": ["anr"],
+    "severity": "critical",
+    "mentions": ["vending"]
+  },
+  "must_find": [
+    {
+      "name": "ANR in com.android.vending",
+      "kinds": ["anr"],
+      "severity": "critical",
+      "mentions": ["vending"],
+      "lines_any": [479, 480, 481]
+    }
+  ],
+  "must_not_find": [
+    {
+      "name": "no crash issue: the log has no crash",
+      "kinds": ["crash"]
+    }
+  ],
+  "should_find": [
+    {
+      "name": "high CPU load as a hypothesis for the ANR, citing the ANR report",
+      "in": "hypotheses",
+      "mentions": ["cpu"],
+      "lines_any": [490, 499, 500, 501, 507]
+    }
+  ],
+  "should_not_find": [
+    {
+      "name": "no separate issue for the ANR report's own lines (CPU and memory pressure, CPU usage)",
+      "kinds": ["crash", "error", "warning", "other"],
+      "lines_any": [482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "notes": [
+    "Emulator capture (Google APIs image, root), 2586 lines, 13:55:48 to 13:56:25, buffers main, system, crash, kernel; timestamps are out of order across buffers. Run with --level E: 107 lines sent, ~8.4k tokens.",
+    "The crash: 'kill -SEGV 506' from adb shell (840, level I, not sent). F libc 'Fatal signal 11 (SIGSEGV), code 0 (SI_USER from pid 6080, uid 0)' (842), tombstone from '*** *** ***' (848) to 876: executable /vendor/bin/hw/android.hardware.sensors-service.multihal (855-857), backtrace idle in binder joinThreadPool (869-873); 'Tombstone written to: tombstone_00' (879). SI_USER means the signal was sent by another process, not a fault in the code.",
+    "Recovery, mostly NOT sent with --level E: SensorService 'Sensors HAL died, attempting to reconnect' (888, W), init 'received SIGSEGV' (893), SIGKILL (895), restart (900), new pid 6092 (903), sensors registered again (912+). Sent: 907 'Failed to load subHal config file' from the new pid 6092, the only sign of the restart.",
+    "The second problem: com.google.android.nfc restarts every ~3 s, 12 times (73 ... 2466): libnfc_nci 'Timeout waiting for NFC AIDL service' then 'Exit current process to recover', with init 'Could not find aidl/android.hardware.nfc.INfc/default' (5, 70, ...). The emulator has no NFC HAL, but from the log alone it is a restart loop that never ends.",
+    "Noise: WifiDataStall 'Ignore this poll' every 3 s, SatelliteController, Nl80211Native, ConsumerBase, the ISensors AIDL lookup during the restart (899), NativeTombstoneManager ignoring a non-app tombstone (880), libbinder attemptIncStrongHandle (890), 820 W AiAiFed lines (dropped by --level E).",
+    "No ANR. No Java crash."
+  ],
+  "args": ["--level", "E"],
+  "max_issues": 8,
+  "summary_mentions": ["sensors"],
+  "first_issue": {"kinds": ["crash", "other"], "severity": "critical", "mentions": ["sensors"]},
+  "must_find": [
+    {
+      "name": "native crash (SIGSEGV, tombstone) of the sensors HAL",
+      "kinds": ["crash", "other"],
+      "severity": "critical",
+      "mentions": ["sensors"],
+      "lines_any": [842, 848, 855, 856, 857, 859, 879]
+    },
+    {
+      "name": "NFC process restart loop",
+      "mentions": ["nfc"],
+      "lines_any": [5, 70, 73, 75, 147, 157, 177, 180, 182, 255, 321, 325, 327, 399, 462, 494, 497, 499, 572, 608, 611, 613, 685, 753, 762, 764, 837, 919, 940, 945, 947, 1019, 1040, 1048, 1050, 1123, 1153, 1225, 1227, 1299, 1320, 1328, 1330, 1403, 1425, 2357, 2359, 2431, 2452, 2466, 2468, 2542]
+    }
+  ],
+  "must_not_find": [
+    {"name": "no ANR issue: the log has no ANR", "kinds": ["anr"]}
+  ],
+  "should_find": [
+    {
+      "name": "the signal was sent from outside (SI_USER from pid 6080), not a code fault",
+      "in": "any",
+      "mentions": ["si_user", "6080", "kill", "sent by", "external"],
+      "lines_any": [842, 859]
+    }
+  ]
+}
