@@ -38,6 +38,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["evals"]  # tests/test_eval_grade.py imports evals/grade.py
 addopts = "-ra"
 
 [tool.ruff]

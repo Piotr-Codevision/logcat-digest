@@ -42,6 +42,10 @@ from logcat_digest.schema import digest_to_dict
 # format_summary works it out from its rows; format_usage, printed below the summary, uses this.
 LABEL_WIDTH = len("redacted:") + 1
 
+# Printed to stderr, followed by ": <numbers>", when the answer cites lines that were not sent.
+# evals/grade.py imports it to find the line, so the text has one source.
+UNSENT_WARNING = "warning: the answer cites lines that were not sent"
+
 # Names of the redaction kinds as the user reads them in the summary and the --show-redacted list.
 KIND_LABELS = {
     "SECRET": "secret",
@@ -353,6 +357,6 @@ def main(argv: list[str] | None = None) -> int:
     unknown = unknown_line_numbers(digest, sent_line_numbers(redacted.records))
     if unknown:
         numbers = ", ".join(map(str, unknown))
-        print(f"warning: the answer cites lines that were not sent: {numbers}", file=sys.stderr)
+        print(f"{UNSENT_WARNING}: {numbers}", file=sys.stderr)
 
     return 0
