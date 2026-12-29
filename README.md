@@ -4,8 +4,9 @@ Command-line tool that filters Android logcat locally, redacts sensitive data an
 Claude API (the cheapest model by default) for a short summary: what happened, what is most
 serious, and where to look in the log.
 
-> **Status: early development.** Filtering, redaction, the dry run, the API call and the
-> Markdown report work and are tested. Next: graded evals.
+> **Status: early development.** Filtering, redaction, the dry run, the API call, the
+> Markdown report and graded evals work and are tested. Next: more eval cases and a rule for
+> native crashes.
 
 ## Usage
 
@@ -121,6 +122,24 @@ make eval     # quality evals against the real API (costs money)
 ```
 
 Test logs follow the rules in [`tests/fixtures/README.md`](tests/fixtures/README.md).
+
+## Evals
+
+Evals check the quality of the digest against the real API: each case is a log with the
+findings a good digest must contain, graded by code (kind, severity, cited lines, key words),
+not by another model. They cost money and never run in CI.
+
+```sh
+.venv/bin/python evals/run_eval.py --check      # list the cases and their options; no API call
+make eval                                       # run every case (needs ANTHROPIC_API_KEY)
+.venv/bin/python evals/run_eval.py <case>       # run only the named cases
+```
+
+Each case prints `PASS`, `FAIL` or `ERROR`, then one line per check: `ok`, `FAIL` (a hard check,
+it fails the case) or `soft` (reported only). Every run is saved to
+`evals/results/<date>.json` with the digests, the checks and the token usage. Exit codes: `0`
+all passed, `1` a case failed or could not run, `2` a setup error. See
+[`evals/README.md`](evals/README.md) and "Evals" in [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Limitations
 

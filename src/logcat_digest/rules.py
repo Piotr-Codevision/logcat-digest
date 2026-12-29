@@ -147,9 +147,10 @@ BUILTIN_RULES: tuple[Rule, ...] = (
     Rule(
         name="crash",
         match=Match(tag="AndroidRuntime", message="FATAL EXCEPTION", min_level="E"),
-        # TODO: confirm on an emulator app crash that the trigger is "E AndroidRuntime" (the tag
-        #   is now required, so a different tag would silently miss crashes). Then check if
-        #   `follow` cuts the whole trace, so `after` can be a safety cap instead of a guess (40).
+        # Open (DESIGN.md, milestone 2): confirm on an emulator app crash that the trigger is
+        #   "E AndroidRuntime" (the tag is required, so a different tag would silently miss
+        #   crashes), and that `follow` cuts the whole trace, so `after` can be a safety cap
+        #   instead of a guess (40).
         context=Context(after=40, follow=True),
         always_keep=True,
     ),
@@ -166,9 +167,10 @@ BUILTIN_RULES: tuple[Rule, ...] = (
         context=Context(after=60, follow=True),
         always_keep=True,
     ),
-    # TODO: tombstone rule (native crash). Find the markers in a real emulator tombstone
-    #   (e.g. "*** *** ***", "Fatal signal") and write the rule with always_keep=True.
-    # TODO: boot-loop rule: kind="repeat" on the line that marks a system server start, with
-    #   min_count/within. Do not guess the tag/message: take them from a real emulator boot log
-    #   first (see DESIGN.md, open questions).
+    # Open (DESIGN.md, milestone 2): a tombstone rule (native crash), always_keep=True. Take
+    #   the markers (e.g. "*** *** ***", "Fatal signal") from a real emulator tombstone, such as
+    #   the one in evals/cases/simulator_medium_phone_api_37_2_native_crash.txt.
+    # Open (DESIGN.md, milestone 2): a boot-loop rule, kind="repeat" on the line that marks a
+    #   system server start, with min_count/within. Do not guess the tag/message: take them from
+    #   a real emulator boot log first (see DESIGN.md, open questions).
 )

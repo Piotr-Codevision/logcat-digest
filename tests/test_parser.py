@@ -89,7 +89,7 @@ def test_empty_input():
     assert parse_lines([]) == []
 
 
-# TODO (yours to write once you have decided the behaviour):
+# Open (DESIGN.md, milestone 1 and open questions): tests to write once the behaviour is decided:
 # - line 1: what happens to an orphan line before the first record?
 # - timestamp of line 2 (depends on the type you choose)
 # - "\r\n" line endings: the message must not end with "\r"

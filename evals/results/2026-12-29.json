@@ -1,0 +1,465 @@
+{
+  "date": "2026-12-29T17:14:48",
+  "passed": true,
+  "cases": [
+    {
+      "name": "simulator_medium_phone_api_37",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 17532,
+        "output_tokens": 2793,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: ANR in com.android.vending",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no crash issue: the log has no crash",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: high CPU load as a hypothesis for the ANR, citing the ANR report",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no separate issue for the ANR report's own lines (CPU and memory pressure, CPU usage)",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The log captures an ANR in com.android.vending (PID 2233) while it handled a SIM_STATE_CHANGED broadcast, and line 3 shows a failed binder state lookup for that same PID. The ANR coincides with heavy CPU pressure (system_server, surfaceflinger and the launcher all busy) and a slow binder call to GMS taking 1270ms. Several resource-lookup and provider errors also appear in the launcher, system_server and SetupWizard, though they are not clearly tied to the ANR.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "anr",
+            "component": "com.android.vending",
+            "count": 1,
+            "line_numbers": [
+              479,
+              480,
+              481
+            ],
+            "description": "Input dispatch ANR in com.android.vending (PID 2233) for a SIM_STATE_CHANGED broadcast handled by SimStateReceiver."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "com.google.android.apps.nexuslauncher",
+            "count": 3,
+            "line_numbers": [
+              4,
+              8,
+              231
+            ],
+            "description": "Launcher fails to resolve resources, including an invalid resource ID 0x00000000 and an AppWidget RemoteViews inflation failure with NotFoundException for resource 0x0."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "system_server",
+            "count": 8,
+            "line_numbers": [
+              159,
+              160,
+              161,
+              162,
+              222,
+              223,
+              224,
+              225
+            ],
+            "description": "system_server repeatedly fails to resolve resource IDs in package ID 7f, which is not loaded."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.apps.nexuslauncher ConsumerBase",
+            "count": 4,
+            "line_numbers": [
+              6,
+              79,
+              181,
+              449
+            ],
+            "description": "ImageReader ConsumerBase instances in the launcher are abandoned repeatedly."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.apps.messaging SmsApplication",
+            "count": 5,
+            "line_numbers": [
+              61,
+              62,
+              193,
+              299,
+              369
+            ],
+            "description": "Messaging app repeatedly loses the android:read_cell_broadcasts permission and the system keeps re-fixing it."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.gms PhBaseOp",
+            "count": 2,
+            "line_numbers": [
+              88,
+              104
+            ],
+            "description": "Phenotype COMMIT_CONFIG fails with unknown status code 29503 in GMS config sync."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "ActivityManager",
+            "count": 6,
+            "line_numbers": [
+              175,
+              176,
+              177,
+              381,
+              382,
+              383
+            ],
+            "description": "com.google.android.as.oss is denied association with com.google.android.gms by manifest policy, so service lookups fail."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "RoleControllerServiceImpl",
+            "count": 3,
+            "line_numbers": [
+              249,
+              367,
+              544
+            ],
+            "description": "Default role holders for SYSTEM_DEPENDENCY_INSTALLER, WALLET and SYSTEM_SUPERVISION do not qualify, so roles fall back incorrectly."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The Vending ANR was likely caused by system-wide CPU saturation, since the CPU pressure reading and the per-process CPU table show surfaceflinger, system_server and the launcher consuming most of the CPU.",
+            "line_numbers": [
+              3,
+              479,
+              490,
+              499,
+              500,
+              501
+            ]
+          },
+          {
+            "statement": "The slow binder transaction into GMS may have stalled the main thread of the process handling the broadcast, adding to the ANR.",
+            "line_numbers": [
+              297,
+              479
+            ]
+          },
+          {
+            "statement": "The launcher resource failures and abandoned ImageReader consumers may share a root cause in the widget or resource loading path, but the log does not prove a link.",
+            "line_numbers": [
+              4,
+              6,
+              8,
+              231
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    551 -> 228 (-59%)",
+        "rules:    crash 0 hits; anr 1 hit, 33 lines",
+        "redacted: nothing",
+        "tokens:   ~17,691 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    17,532 in, 2,793 out (model claude-haiku-5-5)"
+      ]
+    },
+    {
+      "name": "simulator_medium_phone_api_37_2_native_crash",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 8778,
+        "output_tokens": 2383,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: native crash (SIGSEGV, tombstone) of the sensors HAL",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: NFC process restart loop",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: the signal was sent from outside (SI_USER from pid 6080), not a code fault",
+          "passed": false,
+          "hard": false,
+          "detail": "nothing matches in issues or hypotheses"
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": false,
+          "hard": false,
+          "detail": "issue 2: crash is major"
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The NFC HAL service is missing, so libnfc_nci repeatedly times out waiting for the AIDL service and exits to recover, while init logs failed interface starts about 36 times. The sensors multihal HAL (pid 506) crashed with SIGSEGV at 13:56:06, and its ISensors interface then could not be found and its subHal config failed to load. Wifi and satellite messages are routine noise that do not show a failure.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "crash",
+            "component": "android.hardware.sensors-service.multihal",
+            "count": 1,
+            "line_numbers": [
+              842,
+              859,
+              869
+            ],
+            "description": "The sensors HAL process crashed with SIGSEGV in ioctl during binder thread pool join and a tombstone was written."
+          },
+          {
+            "severity": "major",
+            "kind": "crash",
+            "component": "libnfc_nci",
+            "count": 12,
+            "line_numbers": [
+              73,
+              180,
+              325,
+              497,
+              611,
+              762,
+              945,
+              1048,
+              1225,
+              1328,
+              2357,
+              2466
+            ],
+            "description": "NFC process repeatedly times out waiting for the NFC AIDL service and exits to recover, a loop that recurs throughout the excerpt."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "init",
+            "count": 36,
+            "line_numbers": [
+              5,
+              70,
+              147,
+              157,
+              177,
+              255,
+              321,
+              399,
+              462,
+              494,
+              572,
+              608,
+              685,
+              753,
+              837,
+              919,
+              940,
+              1019,
+              1040,
+              1123,
+              1153,
+              1299,
+              1320,
+              1403,
+              1425,
+              2431,
+              2452,
+              2542
+            ],
+            "description": "init repeatedly fails to find aidl/android.hardware.nfc.INfc/default when servicemanager requests its start."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "SensorsMultiHal",
+            "count": 2,
+            "line_numbers": [
+              899,
+              907
+            ],
+            "description": "After the sensors HAL crash, init cannot find the sensors ISensors service and the SensorsMultiHal subHal config file /odm/etc/sensors/hals.conf fails to load."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "WifiDataStall",
+            "count": 12,
+            "line_numbers": [
+              46,
+              163,
+              307,
+              470,
+              593,
+              697,
+              926,
+              1026,
+              1138,
+              1306,
+              2438
+            ],
+            "description": "Wifi data stall poll is skipped because newStats is null."
+          },
+          {
+            "severity": "minor",
+            "kind": "other",
+            "component": "SatelliteController",
+            "count": 4,
+            "line_numbers": [
+              263,
+              709,
+              1185,
+              2544
+            ],
+            "description": "isSatelliteEnabled reports mIsSatelliteEnabled as null."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "Nl80211Native",
+            "count": 2,
+            "line_numbers": [
+              409,
+              410
+            ],
+            "description": "Wiphy index is not recorded for bands 8 and 16 when computing channels."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "ConsumerBase",
+            "count": 1,
+            "line_numbers": [
+              150
+            ],
+            "description": "A SurfaceTexture consumer was abandoned."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The NFC AIDL service is absent from the device or build, so libnfc_nci times out and exits in a restart loop.",
+            "line_numbers": [
+              5,
+              73,
+              75,
+              147
+            ]
+          },
+          {
+            "statement": "The sensors HAL crash may be linked to the missing sensors config under /odm and the absent ISensors service, though the log does not prove a cause.",
+            "line_numbers": [
+              842,
+              899,
+              907
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    2585 -> 107 (-96%)",
+        "rules:    crash 0 hits; anr 0 hits",
+        "redacted: nothing",
+        "tokens:   ~8,368 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    8,778 in, 2,383 out (model claude-haiku-5-5)"
+      ]
+    }
+  ]
+}

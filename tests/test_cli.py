@@ -1,6 +1,6 @@
 """Tests for the CLI interface. Unit tests never call the API.
 
-The real run gets a fake client (the `fake_api` fixture replaces anthropic.Anthropic in cli.py).
+The real run gets a fake client (the `fake_api` fixture replaces anthropic.Anthropic).
 """
 
 import codecs
@@ -436,7 +436,9 @@ def fake_api(monkeypatch):
         return SimpleNamespace(messages=SimpleNamespace(create=create))
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
-    monkeypatch.setattr(cli.anthropic, "Anthropic", make_client)
+    # cli.py imports anthropic inside main(); that import returns this same module object,
+    # so patching the module itself reaches it.
+    monkeypatch.setattr(anthropic, "Anthropic", make_client)
     return api
 
 

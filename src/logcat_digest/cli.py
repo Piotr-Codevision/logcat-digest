@@ -17,8 +17,6 @@ import sys
 from collections import Counter
 from datetime import datetime, timedelta
 
-import anthropic
-
 from logcat_digest import __version__
 from logcat_digest.filters import FilterOptions, FilterStats, filter_records
 from logcat_digest.llm import (
@@ -332,6 +330,10 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    # Imported here, not at the top: it takes seconds, and only a real run needs it. A dry
+    # run, --help and every error before this point start at once.
+    import anthropic
+
     client = anthropic.Anthropic(api_key=api_key)
 
     try:
