@@ -207,7 +207,7 @@ def write_results(results: list[CaseResult], path: Path) -> None:
     text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     # "x" fails if the file exists: an earlier paid run is never replaced (main picks a free
-    # name, see TODO 19; this is the safety net).
+    # name with results_path; this is the safety net).
     with path.open("x", encoding="utf-8") as f:
         f.write(text)
 

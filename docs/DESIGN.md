@@ -1,7 +1,7 @@
 # logcat-digest — design overview
 
-Short description of planned functionality, intended as input for backlog planning.
-Implementation is done by the owner; Claude is used for brainstorming, review and design alignment.
+What the tool does, how and why, plus the plan for what is still open. Implementation is done by
+the owner; Claude is used for brainstorming, review and design alignment.
 
 ## Purpose
 
@@ -157,8 +157,10 @@ what would be sent, and never calls the API (see "Dry run output").
   lines shows `(no evidence in the log)`. The numbers are listed as the model gave them (the
   first line of each piece of evidence); ranges are an idea for later (see "Potential
   enhancements").
-- Proposed exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget
+- Exit codes: `0` success, `1` runtime/API error, `2` usage error, `3` token budget
   exceeded (also in `--dry-run`).
+- `cli.py` imports `anthropic` only right before the API call: the import takes about 3 s, so a
+  dry run, `--help` and every error before the call start at once.
 
 ### Dry run output
 
@@ -199,11 +201,11 @@ what would be sent, and never calls the API (see "Dry run output").
    printed after the call shows how far off the estimate was; if it is often too low, the
    factor is changed, not the method.
    - **Factor:** 2 characters per token (`llm.CHARS_PER_TOKEN`), not the usual 4 for English
-     text: logcat splits into short tokens (timestamps, PIDs, hex values, package names). First
-     real run on the eval case: 35,130 characters (payload and prompt), estimate ~8,783 at 4,
-     actual 17,461 input tokens, so about 2.0 characters per token. The JSON schema and the
-     API's structured-output instructions add a few hundred tokens that the estimate does not
-     count. One measurement so far: check it again on the next real runs and evals.
+     text: logcat splits into short tokens (timestamps, PIDs, hex values, package names), about
+     2.0 characters per token on the eval cases. The JSON schema and the API's structured-output
+     instructions add a few hundred tokens that the estimate does not count. Measured against
+     the actual usage: 0.9% too high on the ANR case, 4.7% too low on the native-crash case
+     (`evals/results/`).
 6. **Over budget:** everything is still printed, plus two lines; exit code `3`, like a real run:
 
    ```
@@ -344,8 +346,8 @@ questions, and the tags and messages are illustrative, not verified against real
 
 ## Redaction
 
-Refined after a review with corner cases. Best effort: it can miss a value, but it is predictable and tested, including
-values that must NOT be masked.
+Best effort: it can miss a value, but it is predictable and tested, including values that must
+NOT be masked.
 
 1. **What is redacted:** the message and the continuation text of the kept records, after
    filtering. The header (timestamp, pid, tid, level, tag) is never private and is left alone, so
@@ -385,10 +387,11 @@ values that must NOT be masked.
    - **Normalized values:** the same value written two ways gets one placeholder. E-mail:
      lowercase. MAC: lowercase with `:`. IPv4 and IPv6: `str(ipaddress.ip_address(...))`, so
      `2001:DB8:0:0:0:0:0:1` and `2001:db8::1` are one address. The redaction list keeps the first
-     original as it appeared. (Replaces an earlier decision not to normalize MAC addresses.)
+     original as it appeared.
    - **Known limits, accepted** (tested as expected failures, see point 7):
-     - masked although not private: a four-part version (`1.2.3.4`, a valid IPv4) and C++
-       names made only of hex letters (`dead::beef`, a valid IPv6);
+     - masked although not private: a four-part version (`1.2.3.4`, a valid IPv4), C++
+       names made only of hex letters (`dead::beef`, a valid IPv6), and a 15-digit number that
+       is not an IMEI (a module version in the native-crash eval case);
      - not masked: the rest of an unquoted value after a comma (`password=ab,cd` keeps `cd`;
        a trade-off for `password=x, user=y`); a 16-digit IMEISV after a space (matching 16
        digits would mask ordinary ids); Cisco-style MACs (`0000.5e00.5301`, rare in Android);
@@ -416,9 +419,8 @@ values that must NOT be masked.
    names, `android::hardware`, 16-digit ids, `999.1.1.1`). Every masked row is redacted twice:
    the second pass must change nothing. Known limits are rows marked
    `xfail(strict=True)` that assert the ideal result, so a change that lifts a limit is noticed.
-   Acceptance criterion 5 is checked in two
-   halves: no fixture value in the redacted records (milestone 3), and none in the API payload
-   (milestone 5).
+   Acceptance criterion 5 is checked in two halves: no fixture value in the redacted records,
+   and none in the dry-run payload or the whole API request.
 
 ### Keyword redaction (planned, after the first version)
 
@@ -461,8 +463,8 @@ output" (see "Design assumptions"): facts with line numbers, guesses kept apart.
    - `Digest`: `summary` (required, a few sentences), `issues`, `hypotheses`. Zero issues is
      valid (a clean log). At most 8 issues (`llm.MAX_ISSUES`), the most important first, routine
      warnings left out: asked for in the prompt, not enforced, so an answer with more is still
-     shown. The first real run without a limit returned 26 issues, 21 of them routine noise,
-     with the one that mattered (an ANR) buried among them.
+     shown. Without the limit a real run returned 26 issues, mostly routine noise, with the one
+     that mattered (an ANR) buried among them.
    - `Issue`: `severity`, `kind`, `component` (tag or package), `count` (occurrences, at least
      1), `line_numbers`, `description` (short).
    - `Hypothesis`: `statement` and `line_numbers`. An empty list marks a guess without evidence in
@@ -494,6 +496,116 @@ output" (see "Design assumptions"): facts with line numbers, guesses kept apart.
    The version is added by code, never asked from the model. An unknown version is an error for
    readers, as for the configuration file.
 
+## Evals
+
+`evals/` checks the quality of the digest against the real API. Unit tests check that the code
+works; evals check that the answer is right. They cost money, so they never run in tests or CI:
+`make eval` by hand.
+
+### Layout
+
+- `cases/<name>.txt`: a log (same rules as `tests/fixtures/README.md`).
+- `cases/<name>.expected.json`: what a good digest of that log contains. A log without an
+  expected file is skipped (not graded yet).
+- `grade.py`: grades one digest against one expected file, by code.
+- `run_eval.py`: runs every case through the real CLI, grades it, prints and saves the result.
+- `results/<YYYY-MM-DD>.json`: one file per run (`-2`, `-3` for later runs on the same day).
+
+### Expected file
+
+| Key | Meaning |
+|---|---|
+| `notes` | The log analysis behind the expectations, for people; not graded. |
+| `args` | CLI options for the case, e.g. `["--level", "E"]`; `[]` for the defaults. |
+| `max_issues` | At most this many issues. |
+| `summary_mentions` | The summary contains at least one of these words. |
+| `first_issue` | A match for the first (most important) issue. |
+| `must_find` / `must_not_find` | Matches that some issue must / no issue may satisfy. |
+| `should_find` / `should_not_find` | The same, reported only (see "Grading"). |
+
+A match describes one issue as a filter; every key it has must hold:
+
+- `kinds` (the issue's kind is one of them) and `severity` (equal);
+- `mentions`: at least one of the words appears in the component and description (the
+  statement, for a hypothesis), case ignored;
+- `lines_any`: the issue cites at least one of these lines;
+- `in` (`should_find` only): search `issues` (default), `hypotheses` or `any`;
+- `name`: a label for the output.
+
+`grade.load_expected` rejects unknown keys and wrong values with the file and the field named, so
+a typo cannot make a check pass silently.
+
+### Grading
+
+By code only, no model as a judge: the same digest always gets the same grade, grading costs
+nothing, and it is unit-tested. It checks facts (kind, severity, cited lines, key words), not
+wording.
+
+- **Hard checks** decide PASS or FAIL: `max_issues`, `summary_mentions`, `first_issue`,
+  `must_find`, `must_not_find`, and "cited lines were sent": the CLI's warning about a line
+  number that was not sent must not be on stderr (`cli.UNSENT_WARNING`, imported, not copied).
+- **Soft checks** are reported, never decide: `should_find`, `should_not_find` (what a better
+  answer would have or avoid), duplicate evidence (two issues citing the same line), and
+  severity per kind (a `crash` or `anr` must be `critical`, as the prompt says).
+
+### Runner
+
+1. `find_cases` checks every case before anything is sent: a missing log, a bad expected file or
+   bad `args` stops the run with exit 2.
+2. Each case runs `python -m logcat_digest <log> --json <args>` in a subprocess, with the same
+   Python and a 300 s timeout. stdout is the digest; stderr (summary, usage, warnings) is kept.
+   A timeout, a non-zero exit or stdout that is not a JSON object is an error for that case,
+   not a crash of the run.
+3. One block per case is printed as it finishes: `PASS`, `FAIL` or `ERROR`, then `ok`, `FAIL`
+   or `soft` per check with its detail. A failed soft check never shows as `FAIL`.
+4. `results/<date>.json` gets everything needed to judge the run later without paying again:
+   per case the checks, the digest, the stderr lines, and the usage (tokens and model, read from
+   the CLI's usage line). An existing file is never overwritten.
+5. Exit codes: `0` every case passed, `1` a case failed or could not run, `2` a usage or setup
+   error. Case names run only those cases; `--check` lists the cases and their args with no API
+   call.
+
+Safety:
+
+- `args` may not contain `--show-redacted` (stderr is saved, and that list holds the original
+  values), `--json` (added by the runner) or `--dry-run`.
+- Tests give the runner a fake `run` function, so they start no subprocess and call no API. One
+  test starts the real CLI, on a log that does not exist and without a key.
+
+### First recorded run (2026-12-29)
+
+`evals/results/2026-12-29.json`, model `claude-haiku-5-5`, both cases passed:
+
+| Case | Hard | Soft | Tokens in / out |
+|---|---|---|---|
+| `simulator_medium_phone_api_37` (ANR) | 7/7 | 3/3 | 17,532 / 2,793 |
+| `simulator_medium_phone_api_37_2_native_crash` (`--level E`) | 7/7 | 1/3 | 8,778 / 2,383 |
+
+- Soft failures, both real model gaps: the native crash was described as a code fault although
+  line 842 (cited) says `SI_USER from pid 6080`, a signal sent from outside; the NFC restart loop
+  (the process exits to recover) was labelled `crash` with severity `major`.
+- Not graded, seen in the digests: case 1 filled all 8 issue slots, 6 with routine noise, and
+  rated the launcher resource errors `major` (the notes say minor at most).
+- Pipeline, not model: case 2 shows `crash 0 hits`. The native crash reached the model only
+  because `--level E` keeps `F` lines; the tombstone rule is still open (milestone 2).
+
+### Known limits
+
+1. Word lists are brittle both ways: a correct answer in other words fails a `mentions` check,
+   and a common word can match unrelated text (one word of the list is enough).
+2. Whether an explanation is right is not judged: a wrong cause in a description or a weak
+   hypothesis passes if kind, severity, a word and a line match.
+3. Only what the expected file lists is checked: noise issues, or a wrong severity on an
+   unlisted issue, pass.
+4. One run per case: the model's answers vary, so one PASS proves little. A pass rate over a few
+   runs per case is needed before trusting a prompt change.
+5. Two emulator cases only, so a prompt can be tuned to them. Missing: an app crash, a native
+   crash with the default options, a clean log.
+6. Expected files take a careful read of the log, and their line numbers belong to that exact
+   file.
+7. The whole pipeline runs, so a failure can come from the filter or from the model; the
+   `lines` and `rules` lines of the saved stderr help to tell which.
+
 ## Non-functional requirements
 
 - Python ≥ 3.11, standard library first; the only runtime dependency is `anthropic`.
@@ -505,8 +617,9 @@ output" (see "Design assumptions"): facts with line numbers, guesses kept apart.
 
 Because another project will import the local modules:
 
-- `parser`, `rules`, `filters` and `redact` are pure: text/records in, records/text out. No network, no
-  environment variables, no printing, no reading files or stdin (that belongs in `cli.py`).
+- `parser`, `rules`, `filters` and `redact` are pure: text/records in, records/text out. No
+  network, no environment variables, no printing, no reading files or stdin (that belongs in
+  `cli.py`).
 - They must not import `llm` (or `anthropic`) at module level, directly or indirectly.
 - Their public functions and record types are treated as an API: renames and signature changes are
   deliberate, and tests cover the public surface.
@@ -522,45 +635,44 @@ Because another project will import the local modules:
   `simulator_medium_phone_api_37_2_native_crash.txt`: a native service crash (`kill -SEGV` on the
   sensors HAL) with its tombstone and the `init` restart lines; about 64k tokens after the
   default filter, so it needs `--level E` or a time window until repeated blocks are collapsed
-  (see "Rules for native service crashes …" for how it was captured). Neither has its expected
-  findings yet (milestone 7).
+  (see "Rules for native service crashes …" for how it was captured). Each has its expected
+  findings in `<name>.expected.json`; the second runs with `"args": ["--level", "E"]` (see
+  "Evals").
 - Both follow the rules in `tests/fixtures/README.md`; files are UTF-8 with LF line endings.
 
 ## Milestones and plan
 
 | # | Milestone | Status |
 |---|---|---|
-| 1 | **Parser** with tests on emulator logs, including continuation lines. | Core done, 11 tests green. Open: orphan lines before the first record, `02-29` without a year, blank lines (documented + tested). |
-| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats, with tests on the sample log and the eval case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule, confirming the crash trigger. Summarizing a time span needs no separate mode (see "Summarizing a time span"). |
-| 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; tests on the fixture, known limits as expected failures. Printing the list for `--show-redacted` is CLI work (milestone 4). |
-| 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: `--since`/`--until` checked by argparse and converted with one year shared with the parser; payload on stdout (`llm.format_records`), summary and `--show-redacted` on stderr; offline estimate, over budget exits 3 with a hint; `--dry-run --json` a usage error; exit codes 0/1/2/3; file and stdin decoded by the BOM (UTF-8 or UTF-16), broken bytes replaced; no records exits 1; tested without an API key. No window mode: a time window without a tag does it. |
-| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done in code, tested with a fake client: `schema.py` (`DIGEST_JSON_SCHEMA` built from the constants, `digest_from_dict` with path-named errors and the severity sort, `digest_to_dict` with the version first); `llm.py` (`select_model`, the system prompt, `build_request` with `output_config`, `read_response` checking the stop reason before the content, `summarize`, the line-number check); a real run in the CLI: key only from `ANTHROPIC_API_KEY`, the same offline budget check as the dry run with no prompt, the digest as JSON on stdout, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1. Acceptance criteria 3–5 tested (criterion 5 end to end: no fake value of the redaction fixture in the dry-run payload or in the whole request). Real runs (2026-12-22) on `simulator_medium_phone_api_37`: the estimate changed to characters / 2 after the first run (8,783 estimated, 17,461 actual), and the prompt asks for at most `MAX_ISSUES` (8) issues after it returned 26; the second run gave 7 issues, the ANR first, no line number that was not sent, estimate 0.9% high. Done. Known quality gaps for the evals and the prompt: a hypothesis with wrong evidence, guesses in descriptions, `count` counting lines instead of occurrences. |
-| 6 | **Report** (Markdown and JSON). | Done: `report.py` (`format_lines`, `format_issue`, `format_hypothesis`, `format_digest`, the model's text put on one line) with exact-output tests; a real run prints Markdown, `--json` prints JSON; the usage and warnings stay on stderr; `--dry-run --json` is still a usage error. Real run (2026-12-26) on `simulator_medium_phone_api_37`: the layout as designed, 8 issues with the ANR first and critical, all 27 cited lines checked against the log, no line number that was not sent, 17,532 input tokens (estimate 0.9% high), 3,016 output tokens (5,244 in the first run). New quality gap: an issue that repeats another's evidence (CPU pressure from the ANR report as a separate `major` issue). Line ranges moved to the ideas. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | Next. First checks for `simulator_medium_phone_api_37`: one critical `anr` issue for `com.android.vending` citing line 479; at most `MAX_ISSUES` issues; no line number that was not sent. Known gaps to measure (milestones 5 and 6): a hypothesis with wrong evidence, guesses in descriptions, `count` counting lines instead of occurrences, an issue that repeats another's evidence, severity above the visible impact. |
+| 1 | **Parser** with tests on emulator logs, including continuation lines. | Done. Open: orphan lines before the first record, `02-29` without a year, blank lines (see the open questions). |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule (see "Rules for native service crashes …"), confirming the crash trigger on an app crash. |
+| 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; known limits tested as expected failures. |
+| 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: payload on stdout, summary and `--show-redacted` on stderr; offline estimate with the over-budget exit 3; input decoded by the BOM; no records exits 1; tested without an API key. |
+| 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done: structured output checked again in code, key only from `ANTHROPIC_API_KEY`, the same budget check as the dry run, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1; tested with a fake client, acceptance criteria 3–5 included. |
+| 6 | **Report** (Markdown and JSON). | Done: Markdown by default, JSON with `--json`, exact-output tests; usage and warnings on stderr. |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; two cases with expected findings; first recorded run (2026-12-29) passed both, see "Evals". Open: 3–8 more cases (an app crash, a native crash with the default options, a clean log), and repeated runs for a pass rate. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
 
-Order changed from the first draft: redaction now comes before the dry run, because a dry run that
-shows unredacted text would be misleading. The configuration file is deliberately after the API
+Redaction comes before the dry run, because a dry run that shows unredacted text would be
+misleading. The configuration file is deliberately after the API
 work: the rule model is built first so the loader is a small step later, and config parsing and
 validation do not stand between the local modules and the MCP server that needs them.
 
 ### Schedule
 
-The local modules come first, because the `adb` MCP server depends on them; the API work is
-deliberately last and must not take time away from the MCP server.
+The local modules come first, because the `adb` MCP server depends on them; the API work must
+not take time away from the MCP server.
 
-- **First (done):** finish the parser decisions and tests; filters on the rule model
-  (built-in rules in code, no config loader); redaction. Tested on hand-written logs inside the
-  tests, `tests/fixtures/redaction.log` and the first eval case; more emulator logs in
-  `tests/fixtures/` are still open (definition of done, point 2). Only the local modules are needed by the MCP server. If everything does not
-  fit, redaction moves first: the MCP server can start with parser and filters.
-- **Then:** logcat-digest is only used as a library by the MCP server. Changes
-  here are limited to what that server needs (a stable public surface of the three modules).
-- **Next:** the evals and the first `make eval` run with the result saved (CLI wiring,
-  `--dry-run`, the API call, the report and three real runs are done). If time runs out, the
-  evals move later; the local modules are not delayed for them.
+- **Done:** the local modules (parser, filters on the rule model, redaction), the dry run, the
+  API call and the report.
+- **In progress:** the evals (milestone 7). The grading, the runner and the first recorded run
+  are done; more eval cases complete it.
+- **Next:** the filter rules the new cases need, tombstone first (the native crash in
+  the eval case is kept only by the level filter); more emulator logs in `tests/fixtures/`
+  (definition of done, point 2). Changes to the local modules stay limited to what the MCP
+  server needs (a stable public surface).
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)
@@ -712,7 +824,7 @@ shows (line numbers in that file):
    level); `always_keep=True`; `follow=False` with `after` 12. In the capture the restart line
    is exactly 10 records after the trigger; 12 leaves a margin. `follow` does not fit: `init`
    logs all the time and has pid/tid 0/0 in the kernel buffer. Wording confirmed on API 37.
-2. **`tombstone`** (now, replaces the TODO in `rules.py`): trigger on tag `DEBUG`, message
+2. **`tombstone`** (now, the open note in `rules.py`): trigger on tag `DEBUG`, message
    `*** *** ***`, `min_level="F"`; `follow=True`, because every report line has the pid/tid of
    `crash_dump64` and the tag `DEBUG`, so `follow` finds the end of the report; `before` about 6
    records, to keep the `F libc: Fatal signal` line; `always_keep=True`. Needed because the
@@ -768,8 +880,6 @@ shows (line numbers in that file):
   `W AiAiFed` warning with its stack trace (820 lines). Collapsing catches only identical
   single lines, not repeated multi-line blocks. For the eval case, a time window or
   `--level E` keeps it under the budget until that is solved.
-- The IMEI pattern redacted a version number (`264010405100800` in a module version list,
-  line 30). Too much redaction is harmless, but it is a known limit to note in "Redaction".
 
 ## Open design questions (for brainstorming)
 
@@ -792,8 +902,9 @@ shows (line numbers in that file):
   record without a level); how to treat a date that does not exist in the assumed year (`02-29`).
 - Is the system prompt long enough for prompt caching to apply on the cheapest model? Measure
   before adding any caching code.
-- Eval grading: which findings must be present (crash/ANR first, correct line numbers) and how
-  much wording variation is tolerated.
+- Eval grading: decided. By code, on kind, severity, cited lines and key words, with hard and
+  soft checks (see "Evals"). Still open: a model as a second judge for what code cannot check
+  (whether an explanation is right), and how many runs per case make a pass rate.
 - Rule context: "N records before/after plus follow the same pid/tid/tag, capped by `after`,
   with a gap limit" (see "Behaviour", point 7) cuts the ANR in the first eval case cleanly.
   Still open: is it enough for a crash trace and a tombstone, or does a block need an

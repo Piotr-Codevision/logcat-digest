@@ -184,12 +184,13 @@ def find_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block
 
 def find_repeat_blocks(records: list[LogRecord], rules: tuple[Rule, ...]) -> list[Block]:
     """Blocks for rules of kind "repeat" (e.g. boot loop): >= min_count triggers within `within`."""
-    # TODO: sliding window over the trigger records of each repeat rule, using timestamps.
-    # TODO: what is the block? Probably from the first to the last trigger of the burst (plus
-    #   context). Decide, and decide what a burst of 10 hits counts as: 1 hit or 10?
-    # TODO: logs can cross midnight and have no year; make sure the time arithmetic works for
-    #   a log that crosses a day boundary.
-    raise NotImplementedError("TODO: find_repeat_blocks")
+    # Open (DESIGN.md, milestone 2): needs an emulator boot log first. To decide then:
+    # - a sliding window over the trigger records of each repeat rule, using timestamps;
+    # - the block: probably from the first to the last trigger of the burst (plus context);
+    #   and whether a burst of 10 hits counts as 1 hit or 10;
+    # - logs can cross midnight and have no year: the time arithmetic must work across a day
+    #   boundary.
+    raise NotImplementedError("find_repeat_blocks: open, needs an emulator boot log")
 
 
 def _in_time_window(record: LogRecord, options: FilterOptions) -> bool:
@@ -257,7 +258,7 @@ def collapse_repeats(kept: list[KeptRecord], protected: set[int]) -> list[KeptRe
     `protected` (always_keep blocks) are never collapsed and end a run. See DESIGN.md,
     "Behaviour", point 3.
     """
-    # TODO: exact duplicates only; masking numbers/hex is an open question in DESIGN.md.
+    # Exact duplicates only. Open (DESIGN.md, open questions): masking numbers/hex as well.
     collapsed: list[KeptRecord] = []
 
     for item in kept:
