@@ -27,6 +27,19 @@ REAL_CASES = {
     CASE_1_NAME: [],
     CASE_2_NAME: ["--level", "E"],
     "simulator_medium_phone_api_37_3_app_crash": ["--level", "E"],
+    "simulator_medium_phone_api_37_4_native_app_crash": [],
+    "simulator_medium_phone_api_37_5_high_cpu": [
+        "--since",
+        "12-30 19:32:07",
+        "--until",
+        "12-30 19:32:11",
+    ],
+    "simulator_medium_phone_api_37_6_low_memory": [
+        "--since",
+        "12-30 19:49:36.5",
+        "--until",
+        "12-30 19:49:43",
+    ],
 }
 USAGE_STDERR = cli.format_usage(Usage(input_tokens=17532, output_tokens=3016), "claude-x")
 RESULT_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.json")

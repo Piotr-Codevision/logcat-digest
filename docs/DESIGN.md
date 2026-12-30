@@ -236,7 +236,7 @@ A `Rule` is a small immutable dataclass:
 | `match` | What selects the trigger line: optional `tag` (exact or regex), optional `message` (substring or regex), optional minimum `level`. At least one of tag/message is required. |
 | `context` | Records (not raw lines) to keep `before` and `after` the trigger, and whether to follow the same `pid`/`tid`/`tag` after it (`follow`), so stack-trace frames and report lines stay attached. A record's continuation lines always stay with it. See "Behaviour", point 7. |
 | `min_count`, `within` | Only for `repeat`: the rule fires when the trigger occurs at least `min_count` times within the `within` time span (e.g. 3 times in 10 minutes). |
-| `always_keep` | The matched block is kept whole regardless of level, tag and time filters, and repeats inside it are never collapsed. Without it, a block still bypasses level and tag but stays inside the time window (see "Behaviour", point 2). True for the built-in crash, ANR, tombstone and fatal_signal rules. |
+| `always_keep` | The matched block is kept whole regardless of level, tag and time filters, and repeats inside it are never collapsed. Without it, a block still bypasses level and tag but stays inside the time window (see "Behaviour", point 2). True for the built-in crash, ANR, tombstone and fatal_signal rules; false for low_memory_kill. |
 
 Built-in rules, shipped in `rules.py`:
 
@@ -245,6 +245,10 @@ Built-in rules, shipped in `rules.py`:
 - `tombstone`: the native crash report (`F DEBUG`, from `*** *** ***` to the end of the
   backtrace).
 - `fatal_signal`: the `F libc: Fatal signal` line that comes before the report.
+- `low_memory_kill`: lmkd's `I lowmemorykiller: Kill '<process>' …` line, one line per kill.
+  Level I, so without the rule the default `--level W` drops it and the model never sees the
+  memory pressure. Not `always_keep`: killing a cached background process is the system working
+  as designed, so the line stays inside `--since`/`--until`.
 - `boot-loop`: `repeat` rule on the system server start line; thresholds are a starting point to
   be tuned on real emulator logs.
 
@@ -515,6 +519,9 @@ works; evals check that the answer is right. They cost money, so they never run 
 - `grade.py`: grades one digest against one expected file, by code.
 - `run_eval.py`: runs every case through the real CLI, grades it, prints and saves the result.
 - `results/<YYYY-MM-DD>.json`: one file per run (`-2`, `-3` for later runs on the same day).
+- `capture/`: PowerShell scripts that made the high-CPU and low-memory cases on the emulator
+  (`high_cpu.ps1`, `low_memory.ps1`; run with `-OutFile <path>\cap.txt`). Commands for the
+  device carry no inner double quotes, because Windows PowerShell 5.1 drops them.
 
 ### Expected file
 
@@ -663,6 +670,54 @@ own, for example to recover after a timeout, or is stopped by the system, is kin
   1), so `-7` to `-10` were first graded as found. `kill` was removed from the list; the saved
   results, graded again offline, show it missed in all of them and no other check changed.
 
+### Emulator cases 4–6 (2026-12-30)
+
+Three more emulator captures, so the cases cover more than crashes:
+
+| Case | `args` | What it tests |
+|---|---|---|
+| `…_4_native_app_crash` | `[]` | `kill -ABRT` on Settings: a native crash in an app, with its tombstone, crash dialog and fallout. Trimmed to 1,228 records so the defaults fit the budget (~17,100 tokens). |
+| `…_5_high_cpu` | `--since 12-30 19:32:07 --until 12-30 19:32:11` | 40 s of busy processes (two per core): no crash, only slow operations. The window keeps 4 s of the load. |
+| `…_6_low_memory` | `--since 12-30 19:49:36.5 --until 12-30 19:49:43` | A tmpfs fills RAM until lmkd kills four cached apps (lines 2883, 2910, 3270, 3580). |
+
+- The app must be on screen for `kill -ABRT`: the cached app freezer keeps any signal but
+  SIGKILL pending while an app is in the background.
+- lmkd logs a kill at level I, so the default filter dropped all four; the `low_memory_kill`
+  rule (see "Rule-based filtering") keeps them.
+- Expected files: case 4 checks `SI_USER`, the fallout and the NFC loop as `crash` softly; case 5
+  has a hard `first_issue` (a slowness issue, not `crash` or `anr`) and a soft CPU hypothesis;
+  case 6 has no `first_issue` (the order is reported, not graded) and a hard memory issue citing
+  the kill lines. Severity is soft in both 5 and 6. Case 2's `first_issue` and crash match now
+  accept kind `crash` only (it was `crash` or `other`).
+
+Three runs of all six cases, `evals/results/2026-12-30-11.json` to `-13.json`, model
+`claude-haiku-5-5`, about $0.016 per run. Every hard check passed in every run, except one:
+in `-12` case 5's first issue said "missed frames", which no word of its list matched (Known
+limit 1). `frame` was added; graded again offline, `-11` and `-12` pass.
+
+| Case | Issues | Main issue first | NFC loop split in two | Tokens in |
+|---|---|---|---|---|
+| ANR | 7 / 7 / 8 | 3/3 | – | 17,657 |
+| native crash | 5 / 3 / 6 | 3/3 | 2/3 | 8,903 |
+| app crash | 3 / 2 / 2 | 3/3 | 0/3 | 9,560 |
+| native app crash | 6 / 4 / 2 | 3/3 | 2/3 | 17,485 |
+| high CPU | 7 / 8 / 8 | 3/3 | – | 17,809 |
+| low memory | 6 / 7 / 7 | 1/3 | 3/3 | 13,879 |
+
+- The offline estimate was within −2.5 % and +3.9 % of the input tokens.
+- Low memory: all four kills reached the model and were merged into one issue citing all four
+  lines, in every run. That issue was 3rd, 1st and 4th; the summary opened with the NFC loop in
+  every run, and two runs guessed that memory pressure caused the loop, which the log does not
+  support. Severity `critical` once, `minor` otherwise.
+- Native app crash: the crash is first and `critical` in every run; the fallout was an issue of
+  its own once. `SI_USER` was named once ("from pid 8747"), so 1 in 17 runs of the two native
+  cases. The summary opened with the NFC loop in every run (2 of 3 in case 2).
+- High CPU: the slowness is first in every run, but no hypothesis names CPU load; they blame lock
+  contention or the app freezer. The load itself never appears in the log, and the clearest
+  signs of it (`Choreographer: Skipped N frames`, HWUI `Davey!`) are level I, so the default
+  filter drops them: a candidate for a rule.
+- The NFC loop was labelled `crash` in none of the 9 runs that check it.
+
 ### Known limits
 
 1. Word lists are brittle both ways: a correct answer in other words fails a `mentions` check,
@@ -671,14 +726,16 @@ own, for example to recover after a timeout, or is stopped by the system, is kin
    hypothesis passes if kind, severity, a word and a line match.
 3. Only what the expected file lists is checked: noise issues, or a wrong severity on an
    unlisted issue, pass.
-4. One run per case: the model's answers vary, so one PASS proves little. A pass rate over a few
-   runs per case is needed before trusting a prompt change.
-5. Three emulator cases only, so a prompt can be tuned to them. Missing: a native crash with
-   the default options, a clean log.
+4. Few runs per case (three for the current prompt): the model's answers vary, so a rare failure
+   shows only over more runs. A pass rate over several runs is needed before trusting a prompt
+   change.
+5. Six emulator cases only, so a prompt can be tuned to them. Missing: a clean log.
 6. Expected files take a careful read of the log, and their line numbers belong to that exact
    file.
 7. The whole pipeline runs, so a failure can come from the filter or from the model; the
    `lines` and `rules` lines of the saved stderr help to tell which.
+8. A match is checked for existence, not counted: "the kills in one issue" or "one issue per
+   killed app" cannot be required.
 
 ## Non-functional requirements
 
@@ -709,22 +766,27 @@ Because another project will import the local modules:
   `simulator_medium_phone_api_37_2_native_crash.txt`: a native service crash (`kill -SEGV` on the
   sensors HAL) with its tombstone and the `init` restart lines; about 64k tokens after the
   default filter, so it needs `--level E` or a time window until repeated blocks are collapsed
-  (see "Rules for native service crashes …" for how it was captured). Each has its expected
-  findings in `<name>.expected.json`; the second runs with `"args": ["--level", "E"]` (see
-  "Evals").
-- Both follow the rules in `tests/fixtures/README.md`; files are UTF-8 with LF line endings.
+  (see "Rules for native service crashes …" for how it was captured).
+  `simulator_medium_phone_api_37_3_app_crash.txt`: an app crash (`FATAL EXCEPTION`) and the
+  fallout of the dead process.
+  `simulator_medium_phone_api_37_4_native_app_crash.txt`, `…_5_high_cpu.txt` and
+  `…_6_low_memory.txt`: a native crash in an app, CPU load and lmkd kills (see "Emulator cases
+  4–6"); public IP addresses in the last two were replaced with documentation addresses
+  (`192.0.2.x`). Each case has its expected findings and CLI options in `<name>.expected.json`
+  (see "Evals").
+- All follow the rules in `tests/fixtures/README.md`; files are UTF-8 with LF line endings.
 
 ## Milestones and plan
 
 | # | Milestone | Status |
 |---|---|---|
 | 1 | **Parser** with tests on emulator logs, including continuation lines. | Done. Open: orphan lines before the first record, `02-29` without a year, blank lines (see the open questions). |
-| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats; the crash trigger confirmed on an emulator app crash (the whole 14-line trace kept); the native crash rules `tombstone` and `fatal_signal`, checked on the emulator capture (see "Rules for native service crashes …"). Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then). Open: the `init` rule for native service crashes (candidate 1 there). |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats; the crash trigger confirmed on an emulator app crash (the whole 14-line trace kept); the native crash rules `tombstone` and `fatal_signal`, checked on the emulator capture (see "Rules for native service crashes …"); `low_memory_kill` for lmkd's kill lines, checked on the low-memory case. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then). Open: the `init` rule for native service crashes (candidate 1 there); a rule for slow UI (`Skipped N frames`, `Davey!`, both level I), seen in the high-CPU case. |
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; known limits tested as expected failures. |
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: payload on stdout, summary and `--show-redacted` on stderr; offline estimate with the over-budget exit 3; input decoded by the BOM; no records exits 1; tested without an API key. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done: structured output checked again in code, key only from `ANTHROPIC_API_KEY`, the same budget check as the dry run, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1; tested with a fake client, acceptance criteria 3–5 included. |
 | 6 | **Report** (Markdown and JSON). | Done: Markdown by default, JSON with `--json`, exact-output tests; usage and warnings on stderr. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case; on 2026-12-30 also runs with the native crash rules and, after a definition of `crash` in the prompt, four runs of the native case (all passed) and one of the other two, see "Evals". Open: 2–7 more cases (a native crash with the default options, a clean log), and repeated runs for a pass rate. |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case; on 2026-12-30 also runs with the native crash rules and, after a definition of `crash` in the prompt, four runs of the native case (all passed) and one of the other two, see "Evals"; three more cases (a native crash in an app with the default options, high CPU, low memory) and three runs of all six, every hard check passed after one word-list fix (see "Emulator cases 4–6"). Open: a clean log, and more runs for a pass rate. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
@@ -741,12 +803,13 @@ not take time away from the MCP server.
 
 - **Done:** the local modules (parser, filters on the rule model, redaction), the dry run, the
   API call and the report.
-- **In progress:** the evals (milestone 7). The grading, the runner, three cases and the
-  recorded runs are done; more eval cases and repeated runs complete it.
-- **Next:** the `init` rule for native service crashes; the native case's open model gaps
-  (`SI_USER` missed, `init`'s NFC lines as an issue of their own); more emulator logs in
-  `tests/fixtures/` (definition of done, point 2). Changes to the local modules stay limited to what the MCP
-  server needs (a stable public surface).
+- **In progress:** the evals (milestone 7). The grading, the runner, six cases and the
+  recorded runs are done; a clean log and more runs complete it.
+- **Next:** a prompt change for the gaps the six cases show (a missing service split from the
+  client waiting for it, the summary opening with a lesser issue, severity for expected system
+  behaviour, `SI_USER` missed); the slow-UI rule; the `init` rule for native service crashes;
+  more emulator logs in `tests/fixtures/` (definition of done, point 2). Changes to the local
+  modules stay limited to what the MCP server needs (a stable public surface).
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)

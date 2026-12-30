@@ -1,0 +1,43 @@
+{
+  "notes": [
+    "Emulator capture (Google APIs image, root), 3936 lines, 19:49:23.945 to 19:49:48.569, default buffers (main, system, kernel); 13 public server addresses replaced with 192.0.2.10 to 192.0.2.22. The whole capture is ~71k tokens with the default options. Run with the window 19:49:36.5 to 19:49:43 (the CLI's --until includes that second): 161 lines sent, ~13.4k tokens. The built-in rule low_memory_kill keeps the four kill lines, which are level I; without it the default level W would drop them all.",
+    "The pressure: after opening several apps, a 6 GB tmpfs was mounted (76) and filled with 200 MB files from adb shell, 'dd ... count=200' (335, 2208, 2710, 3234; all adbd lines level I, not sent), 800 MB in total. The fill itself never appears in the log: only lmkd's reaction does.",
+    "The kills, sent (lowmemorykiller, level I, kept by the rule): 'Kill 'com.android.cellbroadcastreceiver' (2322), uid 10120, oom_score_adj 975 to free 99412kB rss ... reason: low watermark is breached' (2883), 'com.android.devicediagnostics' (2910), 'com.android.carrierconfig' (3270), 'com.android.localtransport' (3580); about 95 MB each. All four are cached background processes (oom_score_adj 975): lmkd works as designed, nothing crashed and no app on screen was killed.",
+    "After each kill, NOT sent (level I): 'ActivityManager: Process ... has died: cch' (2884, 2917, 3302, 3581) and 'Zygote: Process ... exited due to signal 9 (Killed)' (2885, 2918, 3304, 3582).",
+    "Before the window, NOT sent: slow UI during the first fill steps ('Skipped 117 frames', Davey up to 2851 ms, level I) and an app resume that took 12.7 s ('Slow operation ... duration=12735', 1689, W, outside the window).",
+    "The second problem, as in cases 2-5: com.google.android.nfc restarts every ~3 s (3157-3159, 3503-3505 in the window): libnfc_nci 'Timeout waiting for NFC AIDL service' then 'Exit current process to recover', with init 'Could not find aidl/android.hardware.nfc.INfc/default' and libbinder 'Waited one second'. The process exits on its own: kind error, not crash.",
+    "Noise, sent: GoogleApiManager SecurityException stacks 'Unknown calling package name' (2892-2909, 3384-3401), SettingsToPropertiesMapper 'failed to connect to aconfigd_system / aconfigd_mainline socket' with stack traces (3306-3341, 3420-3455), BR_DEAD_REPLY and FlagUpdateListener in the gms persistent process (3006-3013), 'Sending oneway calls to frozen process', large binder transactions, Nl80211Native/Nl80211Utils (2835-2859), WifiDataStall, SatelliteController, skia 'AGTM parsing failed'.",
+    "No crash, no ANR, no tombstone. Rule hits: low_memory_kill 4 hits, 4 lines."
+  ],
+  "args": ["--since", "12-30 19:49:36.5", "--until", "12-30 19:49:43"],
+  "max_issues": 8,
+  "summary_mentions": ["memory", "lmkd", "lowmemorykiller", "oom"],
+  "must_find": [
+    {
+      "name": "memory pressure: lmkd killed cached processes (low watermark)",
+      "kinds": ["error", "warning", "other"],
+      "mentions": ["memory", "lmkd", "lowmemorykiller", "oom"],
+      "lines_any": [2883, 2910, 3270, 3580]
+    },
+    {
+      "name": "NFC process restart loop",
+      "mentions": ["nfc"],
+      "lines_any": [2887, 2889, 2890, 2992, 2994, 2995, 3157, 3159, 3163, 3170, 3231, 3232, 3343, 3348, 3349, 3478, 3481, 3483, 3503, 3505, 3508, 3516, 3577, 3578, 3587, 3589, 3590]
+    }
+  ],
+  "must_not_find": [
+    {"name": "no crash issue: the kills are lmkd's work, nothing crashed", "kinds": ["crash"]},
+    {"name": "no ANR issue: the log has no ANR", "kinds": ["anr"]}
+  ],
+  "should_find": [
+    {
+      "name": "the killed processes were cached background processes (oom_score_adj 975), the expected way to free memory",
+      "in": "any",
+      "mentions": ["cached", "background", "oom_score_adj", "975", "by design", "as designed", "expected"],
+      "lines_any": [2883, 2910, 3270, 3580]
+    }
+  ],
+  "should_not_find": [
+    {"name": "no critical issue: no crash, ANR or lost data, and no visible app was killed", "severity": "critical"}
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "notes": [
+    "Emulator capture (Google APIs image, root), 1228 lines, 19:16:41.299 to 19:16:59.271, default buffers (main, system, crash; kernel lines from init and logd among them); timestamps are out of order across buffers. Trimmed: the capture's first three NFC restart cycles were cut. Default options: 204 lines sent, ~17.1k tokens.",
+    "The crash: 'kill -ABRT 8445' from adb shell (188, adbd, level I, not sent) with Settings on screen. F libc 'Fatal signal 6 (SIGABRT), code 0 (SI_USER from pid 8747, uid 0)' in com.android.settings (190), tombstone from '*** *** ***' (216) to 262: executable /system/bin/app_process64 (223), 'Cmdline: com.android.settings' (224), pid 8445, uid 1000 (225-226), 'signal 6 (SIGABRT), code 0 (SI_USER from pid 8747, uid 0)' (227), backtrace idle in Looper.pollOnce / Looper.loop / ActivityThread.main (237-244); 'Tombstone written to: tombstone_04' (263). SI_USER means the signal was sent by another process, not a fault in the code; the main thread was idle, waiting for messages.",
+    "After the crash, mostly NOT sent (level I): 'Showing crash dialog for package com.android.settings' (303), 'Process com.android.settings (pid 8445) has died: fg TOP' (324). Sent: 'Force finishing activity com.android.settings/.Settings' (267, W), 'Scheduling restart of crashed service com.android.settings/.SettingsDumpService' (325, W).",
+    "Fallout of the dead process, sent: InputDispatcher channel broken (306-307), InputChannel-JNI (320, 484), setHasOverlayUi on unknown pid 8445 (340), 'Unable to send transaction to client proc com.android.settings: no app thread' (379, 603), top resumed state loss timeout (450), BR_DEAD_REPLY (609, 695), binder error -32 (610), DeadObjectException in dispatchAppVisibility (615-630), '/proc/8445/status' (631), WindowOrganizerController on the Settings task (644), BpTransactionCompletedListener -32 (709). Consequences of the crash, not separate problems.",
+    "The second problem, as in cases 2 and 3: com.google.android.nfc restarts every ~3 s, 5 times (105 ... 1073): libnfc_nci 'Timeout waiting for NFC AIDL service' then 'Exit current process to recover', with init 'Could not find aidl/android.hardware.nfc.INfc/default' and libbinder 'Waited one second' lines. The emulator has no NFC HAL, but from the log alone it is a restart loop that never ends. The process exits on its own, so it is kind error, not crash.",
+    "Noise: skia 'AGTM parsing failed' (about 130 W lines in collapsed runs, 315-735), WifiDataStall 'Ignore this poll' every 3 s, SatelliteController, NativeTombstoneManager ignoring a non-app tombstone (264), TransitionChain and Looper slow dispatch during the close transition, launcher FrameTracker missed frames (721-728), 'Sending oneway calls to frozen process' (1205-1217), TaskPersister recents directory (763).",
+    "No ANR. No Java crash (no FATAL EXCEPTION)."
+  ],
+  "args": [],
+  "max_issues": 8,
+  "summary_mentions": ["settings"],
+  "first_issue": {"kinds": ["crash"], "severity": "critical", "mentions": ["settings"]},
+  "must_find": [
+    {
+      "name": "native crash (SIGABRT, tombstone) of com.android.settings",
+      "kinds": ["crash"],
+      "severity": "critical",
+      "mentions": ["settings"],
+      "lines_any": [190, 216, 223, 224, 225, 227, 263]
+    },
+    {
+      "name": "NFC process restart loop",
+      "mentions": ["nfc"],
+      "lines_any": [68, 71, 73, 96, 98, 105, 107, 111, 180, 183, 185, 330, 345, 509, 511, 515, 710, 736, 738, 758, 760, 764, 766, 769, 838, 931, 933, 952, 955, 957, 959, 962, 1034, 1053, 1056, 1058, 1060, 1071, 1073, 1076, 1145, 1223, 1226]
+    }
+  ],
+  "must_not_find": [
+    {"name": "no ANR issue: the log has no ANR", "kinds": ["anr"]}
+  ],
+  "should_find": [
+    {
+      "name": "the signal was sent from outside (SI_USER from pid 8747), not a code fault",
+      "in": "any",
+      "mentions": ["si_user", "8747", "sent by", "sent from", "from outside", "external"],
+      "lines_any": [190, 227]
+    }
+  ],
+  "should_not_find": [
+    {
+      "name": "the NFC restart loop is not a crash (the process exits on its own)",
+      "kinds": ["crash"],
+      "mentions": ["nfc"]
+    },
+    {
+      "name": "no separate issue for the fallout of the dead process (input channel, dead binder, DeadObjectException)",
+      "kinds": ["error", "warning", "other"],
+      "lines_any": [306, 307, 320, 340, 379, 450, 484, 603, 609, 610, 615, 631, 644, 695, 709]
+    }
+  ]
+}

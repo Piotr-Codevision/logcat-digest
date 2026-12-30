@@ -14,6 +14,7 @@ are in "Evals" in [`docs/DESIGN.md`](../docs/DESIGN.md).
 - `run_eval.py`: runs each case with `python -m logcat_digest <log> --json <args>`, prints the
   grade and writes `results/<date>.json`.
 - `results/`: one file per run, never overwritten.
+- `capture/`: PowerShell scripts that made the high-CPU and low-memory cases on the emulator.
 
 ```sh
 .venv/bin/python evals/run_eval.py --check   # list the cases; no API call
