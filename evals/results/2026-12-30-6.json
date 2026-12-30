@@ -1,0 +1,234 @@
+{
+  "date": "2026-12-30T16:05:25",
+  "passed": true,
+  "cases": [
+    {
+      "name": "simulator_medium_phone_api_37_2_native_crash",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 8824,
+        "output_tokens": 2582,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: native crash (SIGSEGV, tombstone) of the sensors HAL",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: NFC process restart loop",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: the signal was sent from outside (SI_USER from pid 6080), not a code fault",
+          "passed": false,
+          "hard": false,
+          "detail": "nothing matches in issues or hypotheses"
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The log shows a repeating NFC failure: libnfc_nci repeatedly times out waiting for the NFC AIDL service and exits to recover, while init logs that the aidl/android.hardware.nfc.INfc/default interface cannot be found, roughly every second. Separately, the sensors HAL process android.hardware.sensors-service.multihal crashed with SIGSEGV at 13:56:06, and its interface then failed to start and its sub-HAL config could not be loaded. The NFC loop is the dominant pattern in this excerpt; the sensors crash is the most severe single event.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "crash",
+            "component": "android.hardware.sensors-service.multihal",
+            "count": 1,
+            "line_numbers": [
+              842,
+              879
+            ],
+            "description": "The sensors HAL process (pid 506) received SIGSEGV in ioctl during binder thread pool join and a tombstone was written, leaving sensors unavailable."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "libnfc_nci",
+            "count": 12,
+            "line_numbers": [
+              73,
+              75,
+              180,
+              182,
+              325,
+              327,
+              497,
+              499,
+              611,
+              613,
+              762,
+              764,
+              945,
+              947,
+              1048,
+              1050,
+              1225,
+              1227,
+              1328,
+              1330,
+              2357,
+              2359,
+              2466,
+              2468
+            ],
+            "description": "NFC client process timed out waiting for the NFC AIDL service and exited to recover, repeatedly in a loop about every 2 to 3 seconds."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "init",
+            "count": 36,
+            "line_numbers": [
+              5,
+              70,
+              147,
+              157,
+              177,
+              255,
+              321,
+              399,
+              462,
+              494,
+              572,
+              608,
+              685,
+              753,
+              837,
+              899,
+              919,
+              940,
+              1019,
+              1040,
+              1123,
+              1153,
+              1299,
+              1320,
+              1403,
+              1425,
+              2431,
+              2452,
+              2542
+            ],
+            "description": "init cannot find the NFC AIDL interface for ctl.interface_start, requested via servicemanager, on every restart attempt; the sensors ISensors interface also could not be found after the crash at line 899."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "SensorsMultiHal",
+            "count": 1,
+            "line_numbers": [
+              907
+            ],
+            "description": "Sensors multi-HAL failed to load its sub-HAL config file at /odm/etc/sensors/hals.conf."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "Nl80211Native",
+            "count": 2,
+            "line_numbers": [
+              409,
+              410
+            ],
+            "description": "Wiphy index was not recorded for bands 8 and 16 when querying channels."
+          },
+          {
+            "severity": "minor",
+            "kind": "other",
+            "component": "SatelliteController",
+            "count": 4,
+            "line_numbers": [
+              263,
+              709,
+              1185,
+              2544
+            ],
+            "description": "isSatelliteEnabled reports mIsSatelliteEnabled as null on each check."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The NFC AIDL service is not registered or fails to start, so libnfc_nci times out, exits, and gets restarted by its client in an endless loop; the init lookup failures are the matching symptom of the missing interface.",
+            "line_numbers": [
+              5,
+              73,
+              75,
+              180,
+              147
+            ]
+          },
+          {
+            "statement": "The sensors HAL crash is a separate root fault, and the later ISensors lookup failure and missing hals.conf are consequences of the HAL not coming back up rather than independent causes.",
+            "line_numbers": [
+              842,
+              899,
+              907
+            ]
+          },
+          {
+            "statement": "The missing /odm sensor configuration may have contributed to the sensors HAL failing during startup, although the log alone does not show the crash cause.",
+            "line_numbers": [
+              907,
+              842
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    2585 -> 107 (-96%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 1 hit, 29 lines; fatal_signal 1 hit, 1 lines",
+        "redacted: nothing",
+        "tokens:   ~8,453 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    8,824 in, 2,582 out (model claude-haiku-5-5)"
+      ]
+    }
+  ]
+}

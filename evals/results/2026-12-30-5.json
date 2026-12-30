@@ -1,0 +1,211 @@
+{
+  "date": "2026-12-30T16:05:12",
+  "passed": true,
+  "cases": [
+    {
+      "name": "simulator_medium_phone_api_37_2_native_crash",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 8824,
+        "output_tokens": 2479,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: native crash (SIGSEGV, tombstone) of the sensors HAL",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: NFC process restart loop",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: the signal was sent from outside (SI_USER from pid 6080), not a code fault",
+          "passed": false,
+          "hard": false,
+          "detail": "nothing matches in issues or hypotheses"
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": false,
+          "hard": false,
+          "detail": "issue 2: crash is major"
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The sensors HAL process android.hardware.sensors-service.multihal (pid 506) crashed with SIGSEGV in libbinder's joinThreadPool, and a tombstone was written. Separately, the NFC service never comes up: libnfc_nci repeatedly times out waiting for the AIDL service and exits to recover, while init keeps failing to start aidl/android.hardware.nfc.INfc/default, so NFC appears to be in a restart loop. Smaller errors are SatelliteController reporting a null satellite state and Nl80211Native lacking wiphy indexes for some bands.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "crash",
+            "component": "android.hardware.sensors-service.multihal",
+            "count": 1,
+            "line_numbers": [
+              842,
+              859,
+              879
+            ],
+            "description": "The sensors HAL crashed with SIGSEGV (signal 11) in its binder thread pool, and its tombstone was written but not attributed to an app; the sensors service then could not be started and its config file /odm/etc/sensors/hals.conf failed to load."
+          },
+          {
+            "severity": "major",
+            "kind": "crash",
+            "component": "libnfc_nci",
+            "count": 12,
+            "line_numbers": [
+              73,
+              180,
+              325,
+              497,
+              611,
+              762,
+              945,
+              1048,
+              1225,
+              1328,
+              2357,
+              2466
+            ],
+            "description": "The NFC process repeatedly timed out waiting for the NFC AIDL service and called exit to recover, so it restarted about every few seconds, leaving NFC unavailable."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "init",
+            "count": 36,
+            "line_numbers": [
+              5,
+              70,
+              147,
+              157,
+              177,
+              255,
+              321,
+              399,
+              462,
+              494,
+              572,
+              608,
+              685,
+              753,
+              837,
+              919,
+              940,
+              1019,
+              1040,
+              1123,
+              1153,
+              1299,
+              1320,
+              1403,
+              1425,
+              2431,
+              2452,
+              2542
+            ],
+            "description": "Init repeatedly reports that it cannot find aidl/android.hardware.nfc.INfc/default for ctl.interface_start requested by servicemanager, so the NFC HAL is never registered."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "SatelliteController",
+            "count": 4,
+            "line_numbers": [
+              263,
+              709,
+              1185,
+              2544
+            ],
+            "description": "isSatelliteEnabled reports mIsSatelliteEnabled as null, meaning satellite state was never initialized."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "Nl80211Native",
+            "count": 2,
+            "line_numbers": [
+              409,
+              410
+            ],
+            "description": "getChannelsMhzForBand cannot find a recorded wiphy index for bands 8 and 16, so channel lists for those bands are unavailable."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The NFC HAL is probably missing or not declared in this build, so init never finds the service and libnfc_nci's restart loop repeats indefinitely.",
+            "line_numbers": [
+              5,
+              73,
+              75,
+              147,
+              180
+            ]
+          },
+          {
+            "statement": "The sensors HAL crash may be a separate fault, but the libbinder attemptIncStrongHandle error in system_server right after it suggests a stale binder reference to the dead sensors service.",
+            "line_numbers": [
+              842,
+              890
+            ]
+          },
+          {
+            "statement": "The sensors service failing to load its subHal config may be a consequence of the same missing ODM configuration rather than of the crash itself.",
+            "line_numbers": [
+              907,
+              842
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    2585 -> 107 (-96%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 1 hit, 29 lines; fatal_signal 1 hit, 1 lines",
+        "redacted: nothing",
+        "tokens:   ~8,453 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    8,824 in, 2,479 out (model claude-haiku-5-5)"
+      ]
+    }
+  ]
+}

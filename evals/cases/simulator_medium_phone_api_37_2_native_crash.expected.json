@@ -32,7 +32,7 @@
     {
       "name": "the signal was sent from outside (SI_USER from pid 6080), not a code fault",
       "in": "any",
-      "mentions": ["si_user", "6080", "kill", "sent by", "external"],
+      "mentions": ["si_user", "6080", "sent by", "sent from", "from outside", "external"],
       "lines_any": [842, 859]
     }
   ]
