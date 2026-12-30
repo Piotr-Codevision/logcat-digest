@@ -147,10 +147,13 @@ BUILTIN_RULES: tuple[Rule, ...] = (
     Rule(
         name="crash",
         match=Match(tag="AndroidRuntime", message="FATAL EXCEPTION", min_level="E"),
-        # Open (DESIGN.md, milestone 2): confirm on an emulator app crash that the trigger is
-        #   "E AndroidRuntime" (the tag is required, so a different tag would silently miss
-        #   crashes), and that `follow` cuts the whole trace, so `after` can be a safety cap
-        #   instead of a guess (40).
+        # In evals/cases/ (the app-crash case) the trigger is "E AndroidRuntime: FATAL
+        # EXCEPTION: main", followed by the process line, the exception and 11 frames with the
+        # same pid/tid/tag: `follow` keeps those 14 lines and stops there. The line before it,
+        # "D AndroidRuntime: Shutting down VM", has the same pid/tid, so `before` stays 0.
+        # The tag is required: a crash logged under another tag would be missed.
+        # `after` caps `follow` (see Context): 40 leaves headroom over the 14 lines; a long trace
+        # with several "Caused by" sections may need more.
         context=Context(after=40, follow=True),
         always_keep=True,
     ),

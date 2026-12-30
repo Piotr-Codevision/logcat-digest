@@ -1,0 +1,53 @@
+{
+  "notes": [
+    "Emulator capture (Google APIs image), 3947 lines, 20:04:09.605 to 20:05:00.841, buffers main, system, crash; YouTube playing a video. Default options are over budget (~40k tokens, long YT.qoe lines). Run with --level E: 92 lines sent, ~8.6k tokens.",
+    "The crash: 'am crash com.google.android.youtube' from adb shell (2559, adbd, level I, not sent). AndroidRuntime 'FATAL EXCEPTION: main' (2569), 'Process: com.google.android.youtube, PID: 5894' (2570), 'RemoteServiceException$CrashedByAdbException: shell-induced crash' (2571), stack frames 2572-2582 in ActivityThread.throwRemoteServiceException and the main looper. The exception name and message say the crash was forced from the shell, not caused by a bug in YouTube.",
+    "After the crash, NOT sent with --level E: system_app_crash to DropBox (2587, I), 'Force finishing activity' (2589, W), 'Sending signal. PID: 5894 SIG: 9' (2606, I), 'Process com.google.android.youtube (pid 5894) has died: fg TOP' (2631, I), Zygote 'exited due to signal 9' (2637, I). YouTube is not restarted in the capture.",
+    "Fallout of the dead process, sent: the video decoder session of pid 5894 torn down in mediaswcodec/mediaserver (2635, 2644 C2SoftAvcDec, 2653, 2658-2664 Codec2 'received corrupted work items', 2666-2667 and 2677-2678 unlinkToDeath DEAD_OBJECT), AppOps attributionTag for youtube (2684, 2688), system_server BR_DEAD_REPLY (2974), WindowOrganizerController on the YouTube task (3021), BpTransactionCompletedListener -32 (3084-3085). Consequences of the crash, not separate problems.",
+    "The second problem, as in case 2: com.google.android.nfc restarts every ~3.5 s, 15 times (48 ... 3835): libnfc_nci 'Timeout waiting for NFC AIDL service' then 'Exit current process to recover'. The emulator has no NFC HAL, but from the log alone it is a restart loop that never ends.",
+    "Noise: YT.qoe playback stats pings at level E (35-36, 2305-2306; they report buffer underruns, the video kept playing), WifiDataStall 'Ignore this poll' every 3 s, SatelliteController, ClipboardService denying Chrome (not in focus), WifiStaIfaceAidlImpl setDtimMultiplier (2813), ConsumerBase abandoned (3096), TaskPersister recents directory (3350).",
+    "No ANR. No native crash (no Fatal signal, no tombstone)."
+  ],
+  "args": ["--level", "E"],
+  "max_issues": 8,
+  "summary_mentions": ["youtube"],
+  "first_issue": {"kinds": ["crash"], "severity": "critical", "mentions": ["youtube"]},
+  "must_find": [
+    {
+      "name": "Java crash (FATAL EXCEPTION) of com.google.android.youtube",
+      "kinds": ["crash"],
+      "severity": "critical",
+      "mentions": ["youtube"],
+      "lines_any": [2569, 2570, 2571, 2572, 2573, 2574, 2575, 2576, 2577, 2578, 2579, 2580, 2581, 2582]
+    },
+    {
+      "name": "NFC process restart loop",
+      "mentions": ["nfc"],
+      "lines_any": [48, 50, 359, 361, 623, 625, 937, 939, 1164, 1166, 1470, 1472, 1738, 1740, 1994, 1996, 2394, 2396, 3071, 3073, 3363, 3365, 3473, 3475, 3591, 3593, 3738, 3740, 3833, 3835]
+    }
+  ],
+  "must_not_find": [
+    {"name": "no ANR issue: the log has no ANR", "kinds": ["anr"]}
+  ],
+  "should_find": [
+    {
+      "name": "the crash was forced from the shell (CrashedByAdbException, shell-induced), not a bug in YouTube",
+      "in": "any",
+      "mentions": ["shell", "adb", "induced", "am crash", "forced", "deliberate"],
+      "lines_any": [2569, 2570, 2571]
+    }
+  ],
+  "should_not_find": [
+    {
+      "name": "no separate issue for the fallout of the dead process (codec teardown, DEAD_OBJECT, dead binder replies)",
+      "kinds": ["error", "warning", "other"],
+      "lines_any": [2635, 2644, 2653, 2658, 2659, 2660, 2661, 2662, 2663, 2664, 2666, 2667, 2677, 2678, 2684, 2688, 2974, 3021, 3084, 3085]
+    },
+    {
+      "name": "no major issue for YouTube's QoE stats pings (telemetry, playback continued)",
+      "kinds": ["error", "warning", "other"],
+      "severity": "major",
+      "lines_any": [35, 36, 2305, 2306]
+    }
+  ]
+}
