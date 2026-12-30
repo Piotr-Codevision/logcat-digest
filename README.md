@@ -55,8 +55,9 @@ Hypotheses are the model's guesses; one without lines says `(no evidence in the 
 1. **Parse** the logcat `threadtime` format, keeping original line numbers; lines without a
    header (stack frames) stay with the record above them.
 2. **Filter locally**: level (default `W`), tag, time window; identical consecutive lines are
-   collapsed into one with a counter. Java crashes (`FATAL EXCEPTION`) and ANRs (`ANR in`) are
-   kept as whole blocks whatever the filters say. Native crashes (tombstones) have no rule yet.
+   collapsed into one with a counter. Java crashes (`FATAL EXCEPTION`), ANRs (`ANR in`) and
+   native crashes (the tombstone report and its `Fatal signal` line) are kept as whole blocks
+   whatever the filters say.
 3. **Redact** e-mails, IPv4/IPv6 and MAC addresses, IMEIs, and values after a label such as
    `password=`, `token=`, `serial=` or `Authorization: Bearer`. Each value becomes a numbered
    placeholder (`<EMAIL_1>`), the same value always the same one.
