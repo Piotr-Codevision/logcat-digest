@@ -5,8 +5,8 @@ Claude API (the cheapest model by default) for a short summary: what happened, w
 serious, and where to look in the log.
 
 > **Status: early development.** Filtering, redaction, the dry run, the API call, the
-> Markdown report and graded evals work and are tested. Next: more eval cases and a rule for
-> native crashes.
+> Markdown report and graded evals (six emulator cases) work and are tested. Next: a prompt
+> change for the gaps the evals show, and rules for slow UI and native service restarts.
 
 ## Usage
 
@@ -57,7 +57,8 @@ Hypotheses are the model's guesses; one without lines says `(no evidence in the 
 2. **Filter locally**: level (default `W`), tag, time window; identical consecutive lines are
    collapsed into one with a counter. Java crashes (`FATAL EXCEPTION`), ANRs (`ANR in`) and
    native crashes (the tombstone report and its `Fatal signal` line) are kept as whole blocks
-   whatever the filters say.
+   whatever the filters say. Low-memory kills (lmkd's `Kill` line) are kept whatever the level,
+   but only inside the time window.
 3. **Redact** e-mails, IPv4/IPv6 and MAC addresses, IMEIs, and values after a label such as
    `password=`, `token=`, `serial=` or `Authorization: Bearer`. Each value becomes a numbered
    placeholder (`<EMAIL_1>`), the same value always the same one.
@@ -149,7 +150,7 @@ all passed, `1` a case failed or could not run, `2` a setup error. See
   window when the budget is exceeded.
 - Only identical consecutive lines are collapsed; a repeated multi-line warning still counts in
   full.
-- No rules yet for native crashes, restart loops or boot loops.
+- No rules yet for native service restart loops (`init`), boot loops or slow UI.
 - The report lists the first line of each piece of evidence, not line ranges.
 - `--dry-run --json` is not supported yet.
 - The model's answers can contain mistakes: check the cited lines before acting on them.

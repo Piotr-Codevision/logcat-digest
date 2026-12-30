@@ -203,6 +203,29 @@ BUILTIN_RULES: tuple[Rule, ...] = (
         # like the report.
         always_keep=True,
     ),
+    Rule(
+        name="low_memory_kill",
+        match=Match(tag="lowmemorykiller", message="Kill", min_level="I"),
+        # In evals/cases/ (the low-memory case) lmkd logs each kill as one level-I line, e.g.
+        # 2883: "I lowmemorykiller: Kill 'com.android.cellbroadcastreceiver' (2322), uid 10120,
+        # oom_score_adj 975 to free 99412kB rss, ...; reason: low watermark is breached". The
+        # default --level W drops it, so without this rule the model never sees the memory
+        # pressure; a rule block bypasses the level and tag filters.
+        # "Kill" (case-sensitive) matches both this format and the older "Killing '<process>'"
+        # of earlier lmkd versions; lmkd's lowercase error messages ("kill(...) failed") do not
+        # match. The tag keeps an app's line mentioning "Kill" out; min_level keeps out lmkd's
+        # own D/V debug lines.
+        # One line, the default context: it already names the process, pid, oom_score_adj,
+        # freed memory and the reason. The lines that follow every kill, "I ActivityManager:
+        # Process ... has died: cch" and "I Zygote: Process ... exited due to signal 9
+        # (Killed)", come from other processes, so `follow` cannot reach them, and an `after`
+        # count would be a guess from one capture.
+        # Not always_keep: killing a cached background process (oom_score_adj 900+) is the
+        # system working as designed, not a crash. The line still bypasses --level and --tag,
+        # but stays inside --since/--until, so a window of 10:00-10:05 shows no kills from
+        # 09:30 (the eval case selects such a window).
+        always_keep=False,
+    ),
     # Open (DESIGN.md, milestone 2): a boot-loop rule, kind="repeat" on the line that marks a
     #   system server start, with min_count/within. Do not guess the tag/message: take them from
     #   a real emulator boot log first (see DESIGN.md, open questions).

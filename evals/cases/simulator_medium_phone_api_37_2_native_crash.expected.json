@@ -10,11 +10,11 @@
   "args": ["--level", "E"],
   "max_issues": 8,
   "summary_mentions": ["sensors"],
-  "first_issue": {"kinds": ["crash", "other"], "severity": "critical", "mentions": ["sensors"]},
+  "first_issue": {"kinds": ["crash"], "severity": "critical", "mentions": ["sensors"]},
   "must_find": [
     {
       "name": "native crash (SIGSEGV, tombstone) of the sensors HAL",
-      "kinds": ["crash", "other"],
+      "kinds": ["crash"],
       "severity": "critical",
       "mentions": ["sensors"],
       "lines_any": [842, 848, 855, 856, 857, 859, 879]

@@ -419,6 +419,80 @@ def test_native_crash_survives_a_narrow_tag_and_high_level_filter(tombstone_reco
     assert kept_lines(result) == [1, 3, 4, 5, 6, 7, 8, 9, 10]
 
 
+# Low-memory kills (rule low_memory_kill).
+
+# Lmkd kills in the shape of the low-memory eval case, made-up values. The kill lines are
+# shortened (the real ones go on with "to free ...kB rss, ...; reason: ..."), so they fit
+# ruff's line length; the rule matches only the tag, "Kill" and the level.
+LOW_MEMORY_LOG = """\
+12-04 12:00:00.000   300   300 W WifiService: disconnected from example-network
+12-04 12:00:01.000   318   318 I lowmemorykiller: Kill 'com.example.a' (4201), oom_score_adj 975
+12-04 12:00:01.100   733   750 I ActivityManager: Process com.example.a (pid 4201) has died: cch
+12-04 12:00:01.100   488   488 I Zygote  : Process 4201 exited due to signal 9 (Killed)
+12-04 12:00:05.000   318   318 I lowmemorykiller: Kill 'com.example.b' (4230), oom_score_adj 950
+12-04 12:00:06.000   318   318 D lowmemorykiller: Kill candidate com.example.c (4240)
+"""
+#  1      noise, level W: passes the default level filter on its own
+#  2      lmkd kill, level I: a `low_memory_kill` block, exactly this line
+#  3      ActivityManager "has died" for the same process, other tag: no block
+#  4      Zygote "exited ... (Killed)", other tag, contains "Kill": no block
+#  5      a second lmkd kill, 4 s later: a second one-line block
+#  6      lmkd debug line containing "Kill", level D: below min_level "I", no block
+
+
+@pytest.fixture
+def low_memory_records():
+    # A fixed year: threadtime has none, and a test must not depend on today's date.
+    return parse_lines(LOW_MEMORY_LOG.splitlines(keepends=True), year=2024)
+
+
+def test_low_memory_kill_blocks_are_the_kill_lines_alone(low_memory_records):
+    # Each kill (2, 5) is a block of its own, one line long: the "has died" (3) and Zygote (4)
+    # lines have other tags, and the debug line (6) is below min_level "I". The whole list is
+    # compared, so an extra block fails too. Not always_keep: the blocks respect the time window.
+    blocks = filters.find_blocks(low_memory_records, rules.BUILTIN_RULES)
+    kills = [b for b in blocks if b.rule == "low_memory_kill"]
+    assert [(b.first_line, b.last_line) for b in kills] == [(2, 2), (5, 5)]
+    assert not any(b.always_keep for b in kills)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("12-04 12:00:01.000   318   318 I lowmemorykiller: Kill 'com.example.a' (4201)", {1}),
+        ("12-04 12:00:01.000   318   318 I ActivityManager: Kill 'com.example.a' (4201)", set()),
+        ("12-04 12:00:01.000   318   318 D lowmemorykiller: Kill 'com.example.a' (4201)", set()),
+        (
+            "12-04 12:00:01.100   488   488 I Zygote  : "
+            "Process 4201 exited due to signal 9 (Killed)",
+            set(),
+        ),
+    ],
+)
+def test_low_memory_kill_ignores_lines_from_other_tags_and_levels(line, expected):
+    # The block bypasses --level and --tag, so a line the rule matches by mistake is sent even
+    # when the user filtered it out. The tag and min_level "I" decide: the second case changes
+    # only the tag, the third only the level, and the accepted first case shows the test can
+    # fail. The last case is the realistic false match: Zygote logs it after every kill, and
+    # "Killed" contains "Kill".
+    rule = {r.name: r for r in rules.BUILTIN_RULES}["low_memory_kill"]
+    records = parse_lines([line + "\n"], year=2024)
+    assert matching_lines(records, rule) == expected
+
+
+def test_low_memory_kill_survives_the_default_level_but_not_the_time_window(low_memory_records):
+    # Default options (built-in rules, level W): the kills 2 and 5 are level I but kept by the
+    # rule; the "has died" (3) and Zygote (4) lines, level I without a rule, and the debug line
+    # (6) are dropped. Line 1 is W noise and passes on its own.
+    result = run_filter(low_memory_records)
+    assert kept_lines(result) == [1, 2, 5]
+
+    # A window from 12:00:02 drops line 1 and the first kill (12:00:01): the rule is not
+    # always_keep, so its block stays inside --since/--until. With always_keep, line 2 would stay.
+    result = run_filter(low_memory_records, since=datetime(2024, 12, 4, 12, 0, 2))
+    assert kept_lines(result) == [5]
+
+
 def test_follow_attaches_same_thread_lines_across_other_pids(records):
     # `follow` skips the other-pid line 14 (a gap of 1, within FOLLOW_MAX_GAP), so it is
     # inside the block. Line 16 comes after the last same-thread record, so it is not.
@@ -833,3 +907,38 @@ def test_eval_case_native_crash_is_kept_by_both_rules():
     stats = result.stats
     native = {name: (stats.rule_hits[name], stats.rule_lines[name]) for name in native_rules}
     assert native == {"tombstone": (1, 29), "fatal_signal": (1, 1)}
+
+
+LOW_MEMORY_CASE = (
+    Path(__file__).parent.parent
+    / "evals"
+    / "cases"
+    / "simulator_medium_phone_api_37_6_low_memory.txt"
+)
+
+
+def test_eval_case_low_memory_kills_are_kept_in_the_window():
+    # The emulator capture (RAM filled with a tmpfs until lmkd kills): four level-I kill lines,
+    # each its own one-line block. With the default level W and the window the eval case uses,
+    # all four reach the model; without the rule none would. The stats are the numbers the CLI
+    # prints on its "rules:" line; they count every block even when the window drops its lines,
+    # so the kept-lines check is what tests the window.
+    lines = LOW_MEMORY_CASE.read_text(encoding="utf-8").splitlines(keepends=True)
+    records = parse_lines(lines, year=2026)
+
+    blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
+    low_memory_kills = [b for b in blocks if b.rule == "low_memory_kill"]
+    assert [(b.first_line, b.last_line) for b in low_memory_kills] == [
+        (2883, 2883),
+        (2910, 2910),
+        (3270, 3270),
+        (3580, 3580),
+    ]
+
+    since = datetime(2026, 12, 30, 19, 49, 36, 500000)
+    # The CLI's --until "12-30 19:49:43" includes that second, so it ends at 19:49:44.
+    until = datetime(2026, 12, 30, 19, 49, 44)
+    result = run_filter(records, since=since, until=until)
+    assert {2883, 2910, 3270, 3580} <= set(kept_lines(result))
+    stats = result.stats
+    assert (stats.rule_hits["low_memory_kill"], stats.rule_lines["low_memory_kill"]) == (4, 4)

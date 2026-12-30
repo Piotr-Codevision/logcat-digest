@@ -1,0 +1,40 @@
+{
+  "notes": [
+    "Emulator capture (Google APIs image, root), 4337 lines, 19:31:41.383 to 19:32:23.982, default buffers (main, system, kernel); one public server address replaced with 192.0.2.10 (3339, 3521). The whole capture is ~70k tokens with the default options. Run with the window 19:32:07 to 19:32:11 (the CLI's --until includes that second, so up to 19:32:11.999): 188 lines sent, ~18.3k tokens.",
+    "The load: 'n=$(( $(nproc) * 2 )); for i in $(seq $n); do timeout 40 yes > /dev/null & done' from adb shell (320, adbd, level I, not sent), so two busy processes per core from 19:31:43.7 to about 19:32:23.7. Meanwhile the UI was driven from adb: swipes in Settings, Wi-Fi settings, Home, Dialer, Home (463-2706). The yes processes themselves never appear in the log: only their effects do.",
+    "Effects inside the window, sent (all W): system_server 'Slow operation: 830ms' (2660-2665) and '2025ms' to '2315ms ... startProcess' (2876, 2911-2914, 2923; ~100-300 ms before the load); 'Long monitor contention with owner ...' in system_server, 31 lines (2652 ... 3138); Looper 'Slow dispatch took 1108ms' in systemui wmshell.main (2747) and '786ms' in system_server android.ui (3019), with 'Slow delivery' up to 793 ms; binder transactions that 'took 1014ms' (2743), '4358ms' (2974), '1191ms' (3121); launcher FrameTracker missed frames of 200-540 ms on closing to home (2630-2645). No single process is to blame: the slowness is spread over system_server, systemui and the launcher.",
+    "Effects NOT sent (level I): 'Choreographer: Skipped 331 frames!' in Settings (3140), 'HWUI: Davey! duration=5768ms' (3236), and the other Skipped-frames and Davey lines. A slow-UI rule could keep them later (DESIGN.md).",
+    "The NFC restart loop of cases 2-4 is barely in the window: only the restarted process's 'Unexpected CPU variant' lines (2777-2778, W) and startProcess for it; its libnfc_nci timeout lines fall outside.",
+    "Noise: skia 'AGTM parsing failed' (210 W lines in the window, sent as collapsed runs), audio HAL 'consumeThread: timeout waiting for tinyalsa' (2653, 2860, 3078, 3265), 'Sending oneway calls to frozen process' (2695 ... 3145), SatelliteController, WifiDataStall, WifiPickerTracker scan loop (2960), ConsumerBase abandoned (2817, 3332), 'Access denied finding property' (2716, 2863), an SELinux denial (2857), DialerPostCallDao (3293, 3312), TaskPersister recents directory (3296).",
+    "No crash, no ANR, no tombstone, no low-memory kill: rule hits are 0."
+  ],
+  "args": ["--since", "12-30 19:32:07", "--until", "12-30 19:32:11"],
+  "max_issues": 8,
+  "summary_mentions": ["slow", "delay", "contention", "lag", "jank", "performance", "starv", "sluggish", "responsive"],
+  "first_issue": {
+    "kinds": ["warning", "error", "other"],
+    "mentions": ["slow", "delay", "contention", "latenc", "lag", "jank", "frame", "performance", "starv", "sluggish", "responsive", "blocked"]
+  },
+  "must_find": [
+    {
+      "name": "system-wide slowness (slow operations, lock contention, slow dispatch, slow binder calls)",
+      "kinds": ["warning", "error", "other"],
+      "mentions": ["slow", "delay", "contention", "latenc", "lag", "jank", "frame", "performance", "starv", "sluggish", "responsive", "blocked"],
+      "lines_any": [2630, 2632, 2634, 2636, 2640, 2644, 2652, 2659, 2660, 2661, 2662, 2663, 2664, 2665, 2668, 2669, 2672, 2673, 2674, 2679, 2687, 2719, 2726, 2743, 2747, 2748, 2775, 2820, 2827, 2852, 2861, 2862, 2868, 2876, 2899, 2902, 2903, 2907, 2908, 2909, 2911, 2912, 2914, 2915, 2916, 2917, 2922, 2923, 2930, 2934, 2935, 2974, 3005, 3019, 3023, 3024, 3036, 3037, 3070, 3085, 3097, 3119, 3121, 3122, 3123, 3138, 3174, 3208, 3218]
+    }
+  ],
+  "must_not_find": [
+    {"name": "no crash issue: nothing crashed", "kinds": ["crash"]},
+    {"name": "no ANR issue: the log has no ANR", "kinds": ["anr"]}
+  ],
+  "should_find": [
+    {
+      "name": "a hypothesis that the system was short of CPU (the busy processes are not in the log)",
+      "in": "hypotheses",
+      "mentions": ["cpu", "starv", "overload", "under load", "heavy load", "system load", "busy"]
+    }
+  ],
+  "should_not_find": [
+    {"name": "no critical issue: slowness without a crash, ANR or lost data", "severity": "critical"}
+  ]
+}
