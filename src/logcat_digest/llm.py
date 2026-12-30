@@ -41,8 +41,11 @@ same problem into one issue; count is how many times it occurs. Leave out routin
 do not point to a failure, such as large parcels, configuration chatter or slow operations with \
 no visible effect; mention them in the summary only if they explain an issue. Severity is the \
 impact on the user or the system, not the log level: critical for crashes, ANRs and lost data, \
-major for broken features, minor for the rest. Use kind "other" when no other kind fits. The \
-description is one sentence. An empty list is right for a log without problems. \
+major for broken features, minor for the rest. Kind "crash" is a process killed by an uncaught \
+exception or a fatal signal such as SIGSEGV or SIGABRT; a process that exits on its own, for \
+example to recover after a timeout, or is stopped by the system, is kind "error". Use kind \
+"other" when no other kind fits. The description is one sentence. An empty list is right for \
+a log without problems. \
 Errors that follow from another issue (a process dying, its resources being torn down) \
 belong to that issue: mention them in its description, not as issues of their own.
 - hypotheses: likely causes or links between issues that the log suggests but does not prove.

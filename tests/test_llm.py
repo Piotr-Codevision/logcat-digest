@@ -119,6 +119,14 @@ def test_system_prompt_folds_dependent_errors_into_their_issue():
     assert "not as issues of their own" in llm.SYSTEM_PROMPT
 
 
+def test_system_prompt_defines_the_crash_kind():
+    # A process that exits on its own (the NFC restart loop in the native-crash eval case) was
+    # labelled "crash" in half the runs; the definition is measured by the evals, this only
+    # catches an edit that drops it. Short fragments, so a wording tweak does not break it.
+    assert 'Kind "crash" is' in llm.SYSTEM_PROMPT
+    assert 'is kind "error"' in llm.SYSTEM_PROMPT
+
+
 # --- milestone 5: the API call ------------------------------------------------------------
 
 # A valid answer as JSON text, made-up values (the same shape as the fixture in test_schema.py).

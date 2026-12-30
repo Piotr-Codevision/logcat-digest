@@ -475,8 +475,10 @@ output" (see "Design assumptions"): facts with line numbers, guesses kept apart.
    - Frozen dataclasses with tuples, like `redact.Redaction`.
 2. **Severity:** `critical`, `major`, `minor`: impact, not the log level (one `W` line can matter
    more than many `E` lines). Three levels keep the model's labels consistent between runs.
-3. **Kind:** `crash`, `anr`, `error`, `warning`, `other`. `other` covers what fits none (a boot
-   loop, a tombstone), so the model is never forced into a wrong label.
+3. **Kind:** `crash`, `anr`, `error`, `warning`, `other`. The prompt defines `crash`: a process
+   killed by an uncaught exception or a fatal signal (a tombstone); a process that exits on its
+   own or is stopped by the system is `error` (see "What counts as a crash"). `other` covers what
+   fits none (a boot loop), so the model is never forced into a wrong label.
 4. **Order:** code sorts the issues by severity (stable: the model's order stays within a
    severity), so "ordered by severity" always holds and is tested.
 5. **Line numbers:** ints, the first line of each piece of evidence, as the model sees them in the
@@ -629,6 +631,38 @@ A third run with the sentence (not kept) gave the same picture: 8, 5 and 3 issue
   and run 2 lists slow `Looper` dispatches, which the prompt asks to leave out.
 - `SI_USER` in case 2 was missed in all four runs so far.
 
+### What counts as a crash (2026-12-30)
+
+The first run with the `tombstone` and `fatal_signal` rules (`2026-12-30-3.json`, all cases)
+showed them in the native case's stderr (`tombstone 1 hit, 29 lines; fatal_signal 1 hit, 1
+lines`) with the input unchanged, but the case failed its hard `first_issue` check: the NFC
+restart loop was labelled `crash/critical` and put first, ahead of the real crash. Three more
+runs of that case (`-4` to `-6`) passed, one of them with the loop as `crash/major` again. Over
+the eight runs of the case so far, the loop was a `crash` in 4 and a hard check failed in 1: the
+model had no definition of `crash`, and `libnfc_nci` exiting "to recover" reads like one.
+
+The prompt's `issues` paragraph got a definition: "Kind "crash" is a process killed by an
+uncaught exception or a fatal signal such as SIGSEGV or SIGABRT; a process that exits on its
+own, for example to recover after a timeout, or is stopped by the system, is kind "error"."
+(+79 input tokens.) Runs with it: `-7` to `-9` (native case only) and `-10` (all cases).
+
+| | Before (8 runs) | After (4 runs) |
+|---|---|---|
+| Native case passed (hard checks) | 7 | 4 |
+| NFC loop labelled `crash` | 4 | 0 |
+| Severity per kind (soft) failed | 3 | 0 |
+
+- Native case: the crash is first and `critical`, the NFC loop `error/major`, in every run.
+- App crash (`-10`): `libnfc_nci` "exited on its own" is `error/major`, the app's crash first;
+  ANR (`-10`): the same issues as before. Both passed. One run each, so a change there would show
+  only over more runs.
+- Not fixed: `init`'s 36 "Could not find …INfc" lines stay an issue apart from the NFC loop, and
+  the `ISensors` follow-up after the crash a separate issue, in every run.
+- `SI_USER` is still missed, 12 of 12 runs. With the definition, the crash descriptions say
+  "killed by SIGSEGV", and the word `kill` in the check's `mentions` matched that (Known limit
+  1), so `-7` to `-10` were first graded as found. `kill` was removed from the list; the saved
+  results, graded again offline, show it missed in all of them and no other check changed.
+
 ### Known limits
 
 1. Word lists are brittle both ways: a correct answer in other words fails a `mentions` check,
@@ -690,7 +724,7 @@ Because another project will import the local modules:
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: payload on stdout, summary and `--show-redacted` on stderr; offline estimate with the over-budget exit 3; input decoded by the BOM; no records exits 1; tested without an API key. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done: structured output checked again in code, key only from `ANTHROPIC_API_KEY`, the same budget check as the dry run, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1; tested with a fake client, acceptance criteria 3–5 included. |
 | 6 | **Report** (Markdown and JSON). | Done: Markdown by default, JSON with `--json`, exact-output tests; usage and warnings on stderr. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case, see "Evals". Open: 2–7 more cases (a native crash with the default options, a clean log), and repeated runs for a pass rate. |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case; on 2026-12-30 also runs with the native crash rules and, after a definition of `crash` in the prompt, four runs of the native case (all passed) and one of the other two, see "Evals". Open: 2–7 more cases (a native crash with the default options, a clean log), and repeated runs for a pass rate. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
@@ -707,12 +741,11 @@ not take time away from the MCP server.
 
 - **Done:** the local modules (parser, filters on the rule model, redaction), the dry run, the
   API call and the report.
-- **In progress:** the evals (milestone 7). The grading, the runner, three cases and three
+- **In progress:** the evals (milestone 7). The grading, the runner, three cases and the
   recorded runs are done; more eval cases and repeated runs complete it.
-- **Next:** an eval run of the native-crash case with the new `tombstone` and
-  `fatal_signal` rules; the `init` rule for native service crashes; more emulator logs in
-  `tests/fixtures/`
-  (definition of done, point 2). Changes to the local modules stay limited to what the MCP
+- **Next:** the `init` rule for native service crashes; the native case's open model gaps
+  (`SI_USER` missed, `init`'s NFC lines as an issue of their own); more emulator logs in
+  `tests/fixtures/` (definition of done, point 2). Changes to the local modules stay limited to what the MCP
   server needs (a stable public surface).
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
