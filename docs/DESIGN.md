@@ -204,8 +204,9 @@ what would be sent, and never calls the API (see "Dry run output").
      text: logcat splits into short tokens (timestamps, PIDs, hex values, package names), about
      2.0 characters per token on the eval cases. The JSON schema and the API's structured-output
      instructions add a few hundred tokens that the estimate does not count. Measured against
-     the actual usage: 0.9% too high on the ANR case, 4.7% too low on the native-crash case
-     (`evals/results/`).
+     the actual usage (run of 2026-12-30): 1.1% too high on the ANR case, 4.2% too low on the
+     native-crash case, 8.7% too low on the app-crash case (`evals/results/`). The more of the
+     input is long Java frames and URLs, the lower the estimate.
 6. **Over budget:** everything is still printed, plus two lines; exit code `3`, like a real run:
 
    ```
@@ -589,6 +590,42 @@ Safety:
 - Pipeline, not model: case 2 shows `crash 0 hits`. The native crash reached the model only
   because `--level E` keeps `F` lines; the tombstone rule is still open (milestone 2).
 
+### Errors that follow from another issue (2026-12-30)
+
+The app-crash case (`simulator_medium_phone_api_37_3_app_crash`, `--level E`) showed the
+fallout of the dead process (codec teardown, `DEAD_OBJECT`, dead binder replies) listed as 2–3
+issues of their own, some `major`, while a hypothesis called the same lines side effects. The
+prompt's `issues` paragraph got one sentence: "Errors that follow from another issue (a process
+dying, its resources being torn down) belong to that issue: mention them in its description,
+not as issues of their own." (+46 input tokens.)
+
+Two runs with the sentence, `evals/results/2026-12-30.json` and `2026-12-30-2.json`, passed
+all three cases (all hard checks). Per case, run 1 / run 2:
+
+| Case | Issues | Soft failures | Tokens in / out |
+|---|---|---|---|
+| ANR | 7 / 8 | 0 / 0 | 17,578 / 2,112, 2,811 |
+| native crash | 7 / 5 | 1 / 2 | 8,824 / 2,293, 2,677 |
+| app crash | 5 / 6 | 0 / 0 | 9,481 / 3,571, 3,115 |
+
+Before the sentence: 8 issues each for the ANR and the native crash (first recorded run, 1 and 2
+soft failures), and 6–7 issues for the app crash with the fallout as 2–3 of them (two runs).
+A third run with the sentence (not kept) gave the same picture: 8, 5 and 3 issues.
+
+- App crash, the target: no run listed the fallout as an issue of its own. The crash issue's
+  description names it, and a hypothesis calls those lines a consequence of the process death.
+  The freed slots went partly to minor noise (satellite, Wi-Fi DTIM, a missing recents folder).
+- The NFC restart loop stayed an issue of its own in every run of the two cases that have it,
+  so the sentence does not merge unrelated problems.
+- Native crash, not fixed: the sensors HAL's follow-up (`ISensors` not found after the crash)
+  is a separate issue in both runs, `major` in run 2, and `init`'s 36 "Could not find …INfc"
+  lines are an issue apart from the `libnfc_nci` loop they belong to. Run 2 labelled the NFC loop
+  `crash/major` again (severity per kind).
+- Not graded, seen in most runs: a hypothesis cites the missing `hals.conf` (line 907) as a
+  possible cause of the earlier crash (842); case 1 rates the launcher resource errors `major`,
+  and run 2 lists slow `Looper` dispatches, which the prompt asks to leave out.
+- `SI_USER` in case 2 was missed in all four runs so far.
+
 ### Known limits
 
 1. Word lists are brittle both ways: a correct answer in other words fails a `mentions` check,
@@ -599,8 +636,8 @@ Safety:
    unlisted issue, pass.
 4. One run per case: the model's answers vary, so one PASS proves little. A pass rate over a few
    runs per case is needed before trusting a prompt change.
-5. Two emulator cases only, so a prompt can be tuned to them. Missing: an app crash, a native
-   crash with the default options, a clean log.
+5. Three emulator cases only, so a prompt can be tuned to them. Missing: a native crash with
+   the default options, a clean log.
 6. Expected files take a careful read of the log, and their line numbers belong to that exact
    file.
 7. The whole pipeline runs, so a failure can come from the filter or from the model; the
@@ -645,12 +682,12 @@ Because another project will import the local modules:
 | # | Milestone | Status |
 |---|---|---|
 | 1 | **Parser** with tests on emulator logs, including continuation lines. | Done. Open: orphan lines before the first record, `02-29` without a year, blank lines (see the open questions). |
-| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats. Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule (see "Rules for native service crashes …"), confirming the crash trigger on an app crash. |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats; the crash trigger confirmed on an emulator app crash (the whole 14-line trace kept). Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule (see "Rules for native service crashes …"). |
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; known limits tested as expected failures. |
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: payload on stdout, summary and `--show-redacted` on stderr; offline estimate with the over-budget exit 3; input decoded by the BOM; no records exits 1; tested without an API key. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done: structured output checked again in code, key only from `ANTHROPIC_API_KEY`, the same budget check as the dry run, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1; tested with a fake client, acceptance criteria 3–5 included. |
 | 6 | **Report** (Markdown and JSON). | Done: Markdown by default, JSON with `--json`, exact-output tests; usage and warnings on stderr. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; two cases with expected findings; first recorded run (2026-12-29) passed both, see "Evals". Open: 3–8 more cases (an app crash, a native crash with the default options, a clean log), and repeated runs for a pass rate. |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case, see "Evals". Open: 2–7 more cases (a native crash with the default options, a clean log), and repeated runs for a pass rate. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
@@ -667,8 +704,8 @@ not take time away from the MCP server.
 
 - **Done:** the local modules (parser, filters on the rule model, redaction), the dry run, the
   API call and the report.
-- **In progress:** the evals (milestone 7). The grading, the runner and the first recorded run
-  are done; more eval cases complete it.
+- **In progress:** the evals (milestone 7). The grading, the runner, three cases and three
+  recorded runs are done; more eval cases and repeated runs complete it.
 - **Next:** the filter rules the new cases need, tombstone first (the native crash in
   the eval case is kept only by the level filter); more emulator logs in `tests/fixtures/`
   (definition of done, point 2). Changes to the local modules stay limited to what the MCP
@@ -906,9 +943,10 @@ shows (line numbers in that file):
   soft checks (see "Evals"). Still open: a model as a second judge for what code cannot check
   (whether an explanation is right), and how many runs per case make a pass rate.
 - Rule context: "N records before/after plus follow the same pid/tid/tag, capped by `after`,
-  with a gap limit" (see "Behaviour", point 7) cuts the ANR in the first eval case cleanly.
-  Still open: is it enough for a crash trace and a tombstone, or does a block need an
-  explicit end marker per rule? Is 5 the right gap limit? Check on emulator captures.
+  with a gap limit" (see "Behaviour", point 7) cuts the ANR and the app crash in the eval
+  cases cleanly. Still open: is it enough for a tombstone and for a crash trace with several
+  "Caused by" sections, or does a block need an explicit end marker per rule? Is 5 the right
+  gap limit? Check on emulator captures.
 - Boot-loop rule: which log line reliably marks a system server start on AAOS and on a phone
   emulator, and what thresholds avoid false positives? Check on real emulator logs first.
 - Configuration format: JSON (no comments, but easy for other tools to write) or TOML (comments,

@@ -112,6 +112,13 @@ def test_system_prompt_states_the_issue_limit():
     assert "{" not in llm.SYSTEM_PROMPT  # every f-string placeholder was filled
 
 
+def test_system_prompt_folds_dependent_errors_into_their_issue():
+    # The rule the app-crash eval case measures (DESIGN.md, "Evals"); its effect is for the
+    # evals, this only catches an edit that drops it.
+    assert "Errors that follow from another issue" in llm.SYSTEM_PROMPT
+    assert "not as issues of their own" in llm.SYSTEM_PROMPT
+
+
 # --- milestone 5: the API call ------------------------------------------------------------
 
 # A valid answer as JSON text, made-up values (the same shape as the fixture in test_schema.py).

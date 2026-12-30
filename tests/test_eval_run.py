@@ -22,6 +22,12 @@ from test_eval_grade import CASE_1, CASE_2, RUN_2026_12_26
 GOOD_STDOUT = json.dumps(RUN_2026_12_26)
 CASE_1_NAME = "simulator_medium_phone_api_37"
 CASE_2_NAME = "simulator_medium_phone_api_37_2_native_crash"
+# Every case in evals/cases/ with its args, in sorted order; a new case is added here.
+REAL_CASES = {
+    CASE_1_NAME: [],
+    CASE_2_NAME: ["--level", "E"],
+    "simulator_medium_phone_api_37_3_app_crash": ["--level", "E"],
+}
 USAGE_STDERR = cli.format_usage(Usage(input_tokens=17532, output_tokens=3016), "claude-x")
 RESULT_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.json")
 
@@ -78,10 +84,10 @@ def read_json(path):
 
 def test_find_cases_reads_the_real_cases():
     cases = run_eval.find_cases()
-    assert [case.name for case in cases] == [CASE_1_NAME, CASE_2_NAME]
-    assert [case.log.name for case in cases] == [f"{CASE_1_NAME}.txt", f"{CASE_2_NAME}.txt"]
+    assert [case.name for case in cases] == list(REAL_CASES)
+    assert [case.log.name for case in cases] == [f"{name}.txt" for name in REAL_CASES]
     assert all(case.log.is_file() for case in cases)
-    assert [case.expected["args"] for case in cases] == [[], ["--level", "E"]]
+    assert [case.expected["args"] for case in cases] == list(REAL_CASES.values())
     assert cases[0].expected == grade.load_expected(CASE_1)
 
 
