@@ -231,7 +231,7 @@ def test_builtin_rule_names_are_unique():
     assert duplicates == []
 
 
-@pytest.mark.parametrize("name", ["crash", "anr"])
+@pytest.mark.parametrize("name", ["crash", "anr", "tombstone", "fatal_signal"])
 def test_critical_builtin_rules_are_always_keep(name):
     by_name = {r.name: r for r in rules.BUILTIN_RULES}
     assert name in by_name, f"built-in rule {name!r} is missing"
@@ -340,6 +340,83 @@ def test_crash_block_covers_the_whole_stack_trace(records):
     crash = only_block(blocks, "crash")
     assert (crash.first_line, crash.last_line) == (6, 9)
     assert crash.always_keep
+
+
+# A native crash in the shape of the eval case (DESIGN.md, "Rules for native service crashes
+# ..."), made-up values: the crashed process acme_svc (pid 4101), crash_dump64 (pid 4150).
+TOMBSTONE_LOG = """\
+12-04 11:00:00.000  4101  4101 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), tid 4101
+12-04 11:00:00.020  4150  4150 I crash_dump64: performing dump of process 4101
+12-04 11:00:00.030  4150  4150 F DEBUG   : *** *** *** *** *** *** *** *** *** *** *** ***
+12-04 11:00:00.030  4150  4150 F DEBUG   : Cmdline: /vendor/bin/acme_svc
+12-04 11:00:00.030  4150  4150 F DEBUG   : pid: 4101, tid: 4101, name: acme_svc  >>> acme_svc <<<
+12-04 11:00:00.030  4150  4150 F DEBUG   : signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0
+12-04 11:00:00.030  4150  4150 F DEBUG   :
+12-04 11:00:00.031   300   300 W WifiService: disconnected from example-network
+12-04 11:00:00.032  4150  4150 F DEBUG   : backtrace:
+12-04 11:00:00.032  4150  4150 F DEBUG   :     #00 pc 0000000000001234  /vendor/bin/acme_svc (main)
+12-04 11:00:00.040   390   390 E tombstoned: Tombstone written to: tombstone_00
+12-04 11:00:01.000   200   210 D Noise: heartbeat
+"""
+#  1      the crashed process's libc line: the `fatal_signal` block, exactly this line
+#  2      crash_dump64 starts, other tag: before the report, not in any block
+#  3      "F DEBUG: *** ..." trigger: the `tombstone` block starts here
+#  4-6    report lines, same pid/tid/tag
+#  7      an empty report line (written without the trailing space, which ruff rejects; the
+#         parser reads both the same way): inside the block
+#  8      another pid in the middle of the report (a gap of 1, within FOLLOW_MAX_GAP): inside
+#  9-10   the backtrace: line 10 is the last line of the `tombstone` block
+# 11      "Tombstone written to", another pid: after the report, outside
+# 12      noise after the blocks
+
+
+@pytest.fixture
+def tombstone_records():
+    # A fixed year: threadtime has none, and a test must not depend on today's date.
+    return parse_lines(TOMBSTONE_LOG.splitlines(keepends=True), year=2024)
+
+
+def test_tombstone_block_covers_the_whole_report(tombstone_records):
+    # `follow` keeps the report from the "***" trigger (3) to the last DEBUG line (10): the
+    # empty line 7 and the other-pid line 8 are inside, "Tombstone written to" (11) is not.
+    # The libc line (1) comes from the crashed process, so it is a block of its own.
+    blocks = filters.find_blocks(tombstone_records, rules.BUILTIN_RULES)
+    tombstone = only_block(blocks, "tombstone")
+    assert (tombstone.first_line, tombstone.last_line) == (3, 10)
+    assert tombstone.always_keep
+
+    fatal_signal = only_block(blocks, "fatal_signal")
+    assert (fatal_signal.first_line, fatal_signal.last_line) == (1, 1)
+    assert fatal_signal.always_keep
+
+
+@pytest.mark.parametrize(
+    ("rule_name", "line", "expected"),
+    [
+        ("tombstone", "12-04 11:00:00.030  4150  4150 F DEBUG   : *** *** ***", {1}),
+        ("tombstone", "12-04 11:00:00.030  4150  4150 F MyApp   : *** *** ***", set()),
+        ("tombstone", "12-04 11:00:00.030  4150  4150 I DEBUG   : *** *** ***", set()),
+        ("fatal_signal", "12-04 11:00:00.000  4101  4101 F libc    : Fatal signal 11", {1}),
+        ("fatal_signal", "12-04 11:00:00.000  4101  4101 F MyApp   : Fatal signal 11", set()),
+        ("fatal_signal", "12-04 11:00:00.000  4101  4101 W libc    : Fatal signal 11", set()),
+    ],
+)
+def test_native_crash_rules_ignore_lines_from_other_tags_and_levels(rule_name, line, expected):
+    # Both rules are always_keep, so a banner or a test message with the same text must not
+    # open a block: the tag and min_level "F" decide. Each rejected case changes one of them;
+    # the accepted case shows the test can fail.
+    rule = {r.name: r for r in rules.BUILTIN_RULES}[rule_name]
+    records = parse_lines([line + "\n"], year=2024)
+    assert matching_lines(records, rule) == expected
+
+
+def test_native_crash_survives_a_narrow_tag_and_high_level_filter(tombstone_records):
+    # Like test_crash_survives_a_narrow_tag_and_high_level_filter for a Java crash: a tag that
+    # matches nothing drops every unprotected line. Left are the libc line (1) and the whole
+    # report (3-10), including the other-tag line 8 inside it; 2, 11 and 12 are dropped.
+    result = run_filter(tombstone_records, min_level="E", tags=("Nothing",))
+
+    assert kept_lines(result) == [1, 3, 4, 5, 6, 7, 8, 9, 10]
 
 
 def test_follow_attaches_same_thread_lines_across_other_pids(records):
@@ -726,3 +803,33 @@ def test_eval_case_anr_is_kept_whole_at_level_error(eval_records):
 
     kept = {k.record.line_no for k in result.records}
     assert set(range(479, 512)) <= kept
+
+
+NATIVE_CRASH_CASE = (
+    Path(__file__).parent.parent
+    / "evals"
+    / "cases"
+    / "simulator_medium_phone_api_37_2_native_crash.txt"
+)
+
+
+def test_eval_case_native_crash_is_kept_by_both_rules():
+    # The emulator capture (kill -SEGV on the sensors HAL): line 842 is the crashed process's
+    # "F libc: Fatal signal", 848-876 the crash_dump64 report from "*** *** ***" to the end of
+    # the backtrace. No DEBUG line of that thread follows, so `follow` ends the block at 876.
+    # The stats are the numbers the CLI prints on its "rules:" line with --level E --dry-run.
+    lines = NATIVE_CRASH_CASE.read_text(encoding="utf-8").splitlines(keepends=True)
+    records = parse_lines(lines, year=2026)
+
+    blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
+    tombstone = only_block(blocks, "tombstone")
+    assert (tombstone.first_line, tombstone.last_line) == (848, 876)
+    fatal_signal = only_block(blocks, "fatal_signal")
+    assert (fatal_signal.first_line, fatal_signal.last_line) == (842, 842)
+
+    result = run_filter(records, min_level="E")
+    native_rules = ("tombstone", "fatal_signal")
+    # One entry per rule, not the whole dict: a later built-in rule must not break this test.
+    stats = result.stats
+    native = {name: (stats.rule_hits[name], stats.rule_lines[name]) for name in native_rules}
+    assert native == {"tombstone": (1, 29), "fatal_signal": (1, 1)}

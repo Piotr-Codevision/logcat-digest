@@ -170,9 +170,39 @@ BUILTIN_RULES: tuple[Rule, ...] = (
         context=Context(after=60, follow=True),
         always_keep=True,
     ),
-    # Open (DESIGN.md, milestone 2): a tombstone rule (native crash), always_keep=True. Take
-    #   the markers (e.g. "*** *** ***", "Fatal signal") from a real emulator tombstone, such as
-    #   the one in evals/cases/simulator_medium_phone_api_37_2_native_crash.txt.
+    # Native crash: two rules, because the two parts are logged by different processes. In
+    # evals/cases/ (the native-crash case) the crashed process logs "F libc: Fatal signal 11
+    # (SIGSEGV) ... SI_USER from pid ..." (line 842); crash_dump64 then logs the report as
+    # "F DEBUG" lines (848-876), with crash_dump64, tombstoned and logd lines in between. `follow`
+    # cannot reach from one to the other (other pid), and a `before` count on the report would be
+    # a guess from one capture: another device logs more or fewer lines in between, so it would
+    # miss the libc line or pull in unrelated ones. Each rule finds its own line.
+    Rule(
+        name="tombstone",
+        match=Match(tag="DEBUG", message="*** *** ***", min_level="F"),
+        # The trigger is the report's first line, "F DEBUG: *** *** *** ...". The tag and
+        # min_level stop an app's "I MyApp: *** *** ***" banner from opening an always_keep
+        # block. Every report line has the trigger's pid/tid/tag (crash_dump64, DEBUG), the
+        # empty "F DEBUG   :" lines too, so `follow` keeps the whole report and stops at its last
+        # line (876). The line before it, "E DEBUG: failed to read process info", is the same
+        # thread but adds nothing, so `before` stays 0. "E tombstoned: Tombstone written to"
+        # (879) stays outside; at level E it passes the default level filter anyway.
+        # `after` caps `follow` (see Context): the report is 28 records after the trigger; 100
+        # leaves headroom for longer reports on real devices (more frames, "memory near"
+        # sections) and for other processes' lines inside the report, which count too.
+        context=Context(after=100, follow=True),
+        always_keep=True,
+    ),
+    Rule(
+        name="fatal_signal",
+        match=Match(tag="libc", message="Fatal signal", min_level="F"),
+        # One line, the default context: it names the signal and, for a signal sent from
+        # outside, its sender ("SI_USER from pid ..."). The lines around it come from other
+        # processes (adbd, crash_dump64), so context would only add noise that always_keep
+        # would push past every filter. always_keep, so the line survives --tag and --since
+        # like the report.
+        always_keep=True,
+    ),
     # Open (DESIGN.md, milestone 2): a boot-loop rule, kind="repeat" on the line that marks a
     #   system server start, with min_count/within. Do not guess the tag/message: take them from
     #   a real emulator boot log first (see DESIGN.md, open questions).

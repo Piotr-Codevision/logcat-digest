@@ -236,13 +236,15 @@ A `Rule` is a small immutable dataclass:
 | `match` | What selects the trigger line: optional `tag` (exact or regex), optional `message` (substring or regex), optional minimum `level`. At least one of tag/message is required. |
 | `context` | Records (not raw lines) to keep `before` and `after` the trigger, and whether to follow the same `pid`/`tid`/`tag` after it (`follow`), so stack-trace frames and report lines stay attached. A record's continuation lines always stay with it. See "Behaviour", point 7. |
 | `min_count`, `within` | Only for `repeat`: the rule fires when the trigger occurs at least `min_count` times within the `within` time span (e.g. 3 times in 10 minutes). |
-| `always_keep` | The matched block is kept whole regardless of level, tag and time filters, and repeats inside it are never collapsed. Without it, a block still bypasses level and tag but stays inside the time window (see "Behaviour", point 2). True for the built-in crash, ANR and tombstone rules. |
+| `always_keep` | The matched block is kept whole regardless of level, tag and time filters, and repeats inside it are never collapsed. Without it, a block still bypasses level and tag but stays inside the time window (see "Behaviour", point 2). True for the built-in crash, ANR, tombstone and fatal_signal rules. |
 
 Built-in rules, shipped in `rules.py`:
 
 - `crash`: `FATAL EXCEPTION`, with its process line, exception and all frames.
 - `anr`: `ANR in`, with the report that follows it.
-- `tombstone`: native crash markers (`*** *** ***`, `Fatal signal`, tombstone writes).
+- `tombstone`: the native crash report (`F DEBUG`, from `*** *** ***` to the end of the
+  backtrace).
+- `fatal_signal`: the `F libc: Fatal signal` line that comes before the report.
 - `boot-loop`: `repeat` rule on the system server start line; thresholds are a starting point to
   be tuned on real emulator logs.
 
@@ -588,7 +590,8 @@ Safety:
 - Not graded, seen in the digests: case 1 filled all 8 issue slots, 6 with routine noise, and
   rated the launcher resource errors `major` (the notes say minor at most).
 - Pipeline, not model: case 2 shows `crash 0 hits`. The native crash reached the model only
-  because `--level E` keeps `F` lines; the tombstone rule is still open (milestone 2).
+  because `--level E` keeps `F` lines. The `tombstone` and `fatal_signal` rules (milestone 2)
+  now mark it; the recorded runs above were made before them.
 
 ### Errors that follow from another issue (2026-12-30)
 
@@ -682,7 +685,7 @@ Because another project will import the local modules:
 | # | Milestone | Status |
 |---|---|---|
 | 1 | **Parser** with tests on emulator logs, including continuation lines. | Done. Open: orphan lines before the first record, `02-29` without a year, blank lines (see the open questions). |
-| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats; the crash trigger confirmed on an emulator app crash (the whole 14-line trace kept). Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then), the tombstone rule (see "Rules for native service crashes …"). |
+| 2 | **Filters on a rule model**: `Rule` dataclass and built-in rules (crash, ANR, tombstone, boot loop) in `rules.py`; block extraction with context; level/tag/time (`--since`, `--until`); repeat collapsing; line-reduction and per-rule stats. | Done: rules, blocks, level/tag/time, collapsing and stats; the crash trigger confirmed on an emulator app crash (the whole 14-line trace kept); the native crash rules `tombstone` and `fatal_signal`, checked on the emulator capture (see "Rules for native service crashes …"). Open, needing emulator captures: `find_repeat_blocks` and the boot-loop rule (a `repeat` rule fails with `NotImplementedError` until then). Open: the `init` rule for native service crashes (candidate 1 there). |
 | 3 | **Redaction** with a dedicated fixture of fake sensitive values and `--show-redacted`. | Done: SECRET (labelled values, `Authorization` schemes, URL credentials), e-mail, MAC, IPv4/IPv6 (checked by `ipaddress`), IMEI; normalized values; `redact_records` returning copies and the redaction list; known limits tested as expected failures. |
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: payload on stdout, summary and `--show-redacted` on stderr; offline estimate with the over-budget exit 3; input decoded by the BOM; no records exits 1; tested without an API key. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done: structured output checked again in code, key only from `ANTHROPIC_API_KEY`, the same budget check as the dry run, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1; tested with a fake client, acceptance criteria 3–5 included. |
@@ -706,8 +709,9 @@ not take time away from the MCP server.
   API call and the report.
 - **In progress:** the evals (milestone 7). The grading, the runner, three cases and three
   recorded runs are done; more eval cases and repeated runs complete it.
-- **Next:** the filter rules the new cases need, tombstone first (the native crash in
-  the eval case is kept only by the level filter); more emulator logs in `tests/fixtures/`
+- **Next:** an eval run of the native-crash case with the new `tombstone` and
+  `fatal_signal` rules; the `init` rule for native service crashes; more emulator logs in
+  `tests/fixtures/`
   (definition of done, point 2). Changes to the local modules stay limited to what the MCP
   server needs (a stable public surface).
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
@@ -851,7 +855,8 @@ shows (line numbers in that file):
   service … has pid 6092` (903). In the kernel buffer `init` has pid/tid 0/0, not 1/1.
 - The framework side: `W SensorService: Sensors HAL died, attempting to reconnect`.
 - Zombie lines (`crash_dump64`, the old process, `pbtombstone`) as expected.
-- With the current rules: 0 hits for `crash` and `anr`, so nothing marks the crash.
+- With only `crash` and `anr`: 0 hits, so nothing marks the crash. With the native crash rules
+  (candidate 2): `tombstone` 1 hit (848–876, 29 lines) and `fatal_signal` 1 hit (842).
 
 **Candidates.**
 
@@ -861,12 +866,20 @@ shows (line numbers in that file):
    level); `always_keep=True`; `follow=False` with `after` 12. In the capture the restart line
    is exactly 10 records after the trigger; 12 leaves a margin. `follow` does not fit: `init`
    logs all the time and has pid/tid 0/0 in the kernel buffer. Wording confirmed on API 37.
-2. **`tombstone`** (now, the open note in `rules.py`): trigger on tag `DEBUG`, message
-   `*** *** ***`, `min_level="F"`; `follow=True`, because every report line has the pid/tid of
-   `crash_dump64` and the tag `DEBUG`, so `follow` finds the end of the report; `before` about 6
-   records, to keep the `F libc: Fatal signal` line; `always_keep=True`. Needed because the
-   tombstone comes before the `init` line, so candidate 1 never sees it. Alternative to
-   `before`: a small separate rule on tag `libc`, message `Fatal signal`, `min_level="F"`.
+2. **`tombstone` and `fatal_signal`** (done; tested on a hand-written log and on the capture).
+   Two rules:
+   - `tombstone`: tag `DEBUG`, message `*** *** ***`, `min_level="F"`; `follow=True`, because
+     every report line has the pid/tid of `crash_dump64` and the tag `DEBUG`, so `follow` finds
+     the end of the report (848–876 in the capture); `always_keep=True`.
+   - `fatal_signal`: tag `libc`, message `Fatal signal`, `min_level="F"`, one line,
+     `always_keep=True`. The line names the signal and its sender (`SI_USER from pid …`).
+
+   Why two rules and not `before` on `tombstone`: the libc line is logged by the crashed
+   process, 6 records before the report in the capture, with `crash_dump64` and `tombstoned`
+   lines in between. A `before` count would be a guess from one capture; on another device it
+   would miss the line or pull in unrelated ones. Each rule finds its own line, whatever lies
+   between them. Both are needed because the tombstone comes before the `init` line, so
+   candidate 1 never sees it.
 3. **`service_restart_loop`** (later, `kind="repeat"`): the same trigger N times for the same
    service within T. In the sample the service has pid 4155 after the restart but pid 4390 at
    shutdown, so it crashed again in between. Needs `find_repeat_blocks`, like the boot-loop
