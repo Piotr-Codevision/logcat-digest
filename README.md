@@ -4,9 +4,10 @@ Command-line tool that filters Android logcat locally, redacts sensitive data an
 Claude API (the cheapest model by default) for a short summary: what happened, what is most
 serious, and where to look in the log.
 
-> **Status: early development.** Filtering, redaction, the dry run, the API call, the
-> Markdown report and graded evals (seven emulator cases) work and are tested. Next: rules for
-> slow UI and native service restarts.
+> **Status: 0.1.0, the first tagged release; still before 1.0, so options and output may
+> change.** Filtering, redaction, the dry run, the API call, the Markdown report and graded evals
+> (seven emulator cases) work and are tested. See [CHANGELOG.md](CHANGELOG.md). Next: more test
+> logs, then rules for slow UI and native service restarts.
 
 ## Usage
 
