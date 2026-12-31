@@ -1,0 +1,224 @@
+{
+  "date": "2026-12-31T14:42:44",
+  "passed": false,
+  "cases": [
+    {
+      "name": "simulator_medium_phone_api_37_7_clean",
+      "passed": false,
+      "error": "",
+      "usage": {
+        "input_tokens": 18743,
+        "output_tokens": 3137,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": false,
+          "hard": true,
+          "detail": "7 issues, at most 4"
+        },
+        {
+          "name": "summary_mentions",
+          "passed": false,
+          "hard": true,
+          "detail": "the summary mentions none of: normal, routine, no crash, no anr, no serious, no significant, no major, no critical, healthy, benign"
+        },
+        {
+          "name": "must_not_find: no crash issue: nothing crashed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no critical issue: nothing failed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no major issue: launch jank and routine errors are minor at most",
+          "passed": false,
+          "hard": true,
+          "detail": "matched by issue(s) 1, 2"
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no issue for Wi-Fi's skipped polls ('Ignore this poll')",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "SystemUI reported 19 missed frames during the SPLASHSCREEN_EXIT_ANIM transition, mostly attributed to the composer and sometimes to the application, which points to a janky app launch. A later LAUNCHER_APP_CLOSE_TO_HOME_FALLBACK transition in the launcher also dropped 12 frames, with the same mix of composer and application jank. No process crashed or ANRed in this excerpt, but the search app's content provider threw UnsupportedOperationException twice while querying.",
+        "issues": [
+          {
+            "severity": "major",
+            "kind": "other",
+            "component": "com.android.systemui (pid 1044) FrameTracker",
+            "count": 19,
+            "line_numbers": [
+              2492,
+              2493,
+              2494,
+              2495,
+              2496,
+              2497,
+              2498,
+              2501,
+              2502,
+              2503,
+              2504,
+              2506,
+              2509,
+              2511,
+              2513,
+              2514,
+              2515,
+              2516,
+              2517
+            ],
+            "description": "Many app and SurfaceFlinger frames were missed during the SPLASHSCREEN_EXIT_ANIM transition, with jank attributed mostly to the composer and some to the application, with frame durations up to about 65 ms."
+          },
+          {
+            "severity": "major",
+            "kind": "other",
+            "component": "launcher (pid 1188) FrameTracker",
+            "count": 12,
+            "line_numbers": [
+              3289,
+              3290,
+              3291,
+              3292,
+              3293,
+              3294,
+              3295,
+              3296,
+              3297,
+              3298,
+              3299,
+              3300
+            ],
+            "description": "Frames were missed during the LAUNCHER_APP_CLOSE_TO_HOME_FALLBACK transition, with durations up to about 118 ms, mostly attributed to the composer and application."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.googlequicksearchbox:search (pid 5861) DatabaseUtils",
+            "count": 2,
+            "line_numbers": [
+              2411,
+              2420
+            ],
+            "description": "GsaPublicContentProvider.query threw UnsupportedOperationException twice, and the exception was written back to the calling client's parcel rather than crashing the process."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "system_server (pid 724) ImageReader_JNI / ConsumerBase",
+            "count": 2,
+            "line_numbers": [
+              3198,
+              3303
+            ],
+            "description": "An ImageReader consumer was abandoned while still in use, after earlier failed attempts to acquire more buffers than maxImages allowed."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.deskclock (pid 2813) Surface",
+            "count": 1,
+            "line_numbers": [
+              2651
+            ],
+            "description": "view::Surface::fromSurface failed because the surface was null."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "SatelliteController (pid 1181)",
+            "count": 8,
+            "line_numbers": [
+              2730,
+              3390,
+              3503,
+              3798,
+              4006,
+              4256,
+              4345
+            ],
+            "description": "isSatelliteEnabled logged that mIsSatelliteEnabled is null on repeated checks, which may be harmless startup state."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "resource release (pid 1188 and pid 2813)",
+            "count": 4,
+            "line_numbers": [
+              2594,
+              3286
+            ],
+            "description": "System logged that a resource failed to call release or AbstractCursor.close, suggesting a possible resource leak."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The launcher and SystemUI frame jank may be tied to the app launch and close transitions, which overlap the SurfaceFlinger and composer timing shown in the frame logs.",
+            "line_numbers": [
+              2492,
+              3289
+            ]
+          },
+          {
+            "statement": "The ImageReader buffer acquisition failures and the abandoned consumer may have contributed to the launcher transition jank shortly before it.",
+            "line_numbers": [
+              3095,
+              3198,
+              3265,
+              3289
+            ]
+          },
+          {
+            "statement": "The GSA provider UnsupportedOperationException occurs while the search app is active during the same window as the launch animations, but the log does not show a link to the jank.",
+            "line_numbers": [
+              2411,
+              2492
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    4405 -> 235 (-95%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 0 hits; fatal_signal 0 hits; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~17,690 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    18,743 in, 3,137 out (model claude-haiku-5-5)"
+      ]
+    }
+  ]
+}

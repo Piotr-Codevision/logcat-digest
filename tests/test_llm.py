@@ -155,6 +155,16 @@ def test_system_prompt_folds_clients_of_a_missing_service_into_its_issue():
     assert "failing to reach a service" in llm.SYSTEM_PROMPT
 
 
+def test_system_prompt_leaves_out_routine_errors_of_a_healthy_system():
+    # The clean eval case listed every error line as an issue (7-10 issues, some major) and never
+    # called the log normal; "routine warnings" was read as warnings only. With that fixed, it
+    # still listed 5-8 minor issues whose descriptions said "no visible effect". Short fragments.
+    assert "warnings and errors that a healthy system logs routinely" in llm.SYSTEM_PROMPT
+    assert "log with only these is a log without problems" in llm.SYSTEM_PROMPT
+    assert "it says the log looks normal" in llm.SYSTEM_PROMPT
+    assert "whose effect the log does not show is not an issue" in llm.SYSTEM_PROMPT
+
+
 # --- milestone 5: the API call ------------------------------------------------------------
 
 # A valid answer as JSON text, made-up values (the same shape as the fixture in test_schema.py).

@@ -5,7 +5,7 @@ Claude API (the cheapest model by default) for a short summary: what happened, w
 serious, and where to look in the log.
 
 > **Status: early development.** Filtering, redaction, the dry run, the API call, the
-> Markdown report and graded evals (six emulator cases) work and are tested. Next: rules for
+> Markdown report and graded evals (seven emulator cases) work and are tested. Next: rules for
 > slow UI and native service restarts.
 
 ## Usage

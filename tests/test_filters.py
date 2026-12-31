@@ -942,3 +942,44 @@ def test_eval_case_low_memory_kills_are_kept_in_the_window():
     assert {2883, 2910, 3270, 3580} <= set(kept_lines(result))
     stats = result.stats
     assert (stats.rule_hits["low_memory_kill"], stats.rule_lines["low_memory_kill"]) == (4, 4)
+
+
+# --- tests/fixtures/clean.log ----------------------------------------------------------------
+
+# 78 lines from the clean eval case's quiet minute: routine system chatter, mostly D/I, 3 E and
+# 3 W lines, no stack frames. Rules for the file: tests/fixtures/README.md; where it comes from:
+# DESIGN.md, "Test data".
+CLEAN_LOG = Path(__file__).parent / "fixtures" / "clean.log"
+
+
+@pytest.fixture(scope="module")
+def clean_records():
+    # A fixed year: the capture has none, and the result must not depend on today's date.
+    lines = CLEAN_LOG.read_text(encoding="utf-8").splitlines(keepends=True)
+    return parse_lines(lines, year=2026)
+
+
+def test_clean_log_parses_one_record_per_line(clean_records):
+    # A real capture with no stack frames: a parser regression that joins or skips lines shows
+    # up as missing line numbers or as continuation lines attached to a record.
+    line_count = len(CLEAN_LOG.read_text(encoding="utf-8").splitlines())
+    assert [r.line_no for r in clean_records] == list(range(1, line_count + 1))
+    assert [r.line_no for r in clean_records if r.continuation] == []
+
+
+def test_clean_log_does_not_fire_any_rule(clean_records):
+    # A normal log must not look like a crash, ANR, tombstone or kill. The expected stats are
+    # built from the rules, so a new built-in rule is covered without editing the test.
+    blocks = filters.find_blocks(clean_records, rules.BUILTIN_RULES)
+    assert blocks == []
+
+    result = run_filter(clean_records)
+    assert result.stats.rule_hits == {rule.name: 0 for rule in rules.BUILTIN_RULES}
+
+
+def test_clean_log_default_filter_keeps_exactly_its_warnings_and_errors(clean_records):
+    # With no rule block, the default level W decides alone: every W/E/F line is kept, in order,
+    # and nothing else. The expected list is computed from the records (today lines 5, 17, 57-59
+    # and 64), so the test states the rule instead of a list typed in.
+    expected = [r.line_no for r in clean_records if filters.level_at_least(r.level, "W")]
+    assert kept_lines(run_filter(clean_records)) == expected

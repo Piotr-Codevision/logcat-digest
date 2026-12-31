@@ -40,6 +40,7 @@ REAL_CASES = {
         "--until",
         "12-30 19:49:43",
     ],
+    "simulator_medium_phone_api_37_7_clean": ["--since", "12-31 14:27:56"],
 }
 USAGE_STDERR = cli.format_usage(Usage(input_tokens=17532, output_tokens=3016), "claude-x")
 RESULT_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.json")
