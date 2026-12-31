@@ -468,10 +468,10 @@ output" (see "Design assumptions"): facts with line numbers, guesses kept apart.
 
 1. **Shape:**
    - `Digest`: `summary` (required, a few sentences), `issues`, `hypotheses`. Zero issues is
-     valid (a clean log). At most 8 issues (`llm.MAX_ISSUES`), the most important first, routine
-     warnings left out: asked for in the prompt, not enforced, so an answer with more is still
-     shown. Without the limit a real run returned 26 issues, mostly routine noise, with the one
-     that mattered (an ANR) buried among them.
+     valid (a clean log). At most 8 issues (`llm.MAX_ISSUES`), the most severe first, routine
+     warnings and errors left out: asked for in the prompt, not enforced, so an answer with
+     more is still shown. Without the limit a real run returned 26 issues, mostly routine
+     noise, with the one that mattered (an ANR) buried among them.
    - `Issue`: `severity`, `kind`, `component` (tag or package), `count` (occurrences, at least
      1), `line_numbers`, `description` (short).
    - `Hypothesis`: `statement` and `line_numbers`. An empty list marks a guess without evidence in
@@ -519,9 +519,10 @@ works; evals check that the answer is right. They cost money, so they never run 
 - `grade.py`: grades one digest against one expected file, by code.
 - `run_eval.py`: runs every case through the real CLI, grades it, prints and saves the result.
 - `results/<YYYY-MM-DD>.json`: one file per run (`-2`, `-3` for later runs on the same day).
-- `capture/`: PowerShell scripts that made the high-CPU and low-memory cases on the emulator
-  (`high_cpu.ps1`, `low_memory.ps1`; run with `-OutFile <path>\cap.txt`). Commands for the
-  device carry no inner double quotes, because Windows PowerShell 5.1 drops them.
+- `capture/`: PowerShell scripts that made the high-CPU, low-memory and clean cases on the
+  emulator (`high_cpu.ps1`, `low_memory.ps1`, `clean.ps1`; run with
+  `-OutFile <path>\cap.txt`). Commands for the device carry no inner double quotes, because
+  Windows PowerShell 5.1 drops them.
 
 ### Expected file
 
@@ -766,6 +767,48 @@ hard check in all six cases:
 - Not fixed: the `ISensors` follow-up in case 2 stays a separate issue (`SensorsMultiHal`,
   line 907), and no hypothesis in case 5 names CPU load.
 
+### A clean log (2026-12-31)
+
+Case 7, `simulator_medium_phone_api_37_7_clean`, checks that a normal log is called normal: no
+crash, no ANR, no `critical` or `major` issue, at most 4 issues, and a summary that says nothing
+is wrong. It was made with `evals/capture/clean.ps1`: Settings, a swipe, Home, the clock app,
+Home, then a minute without input; it runs with `--since 12-31 14:27:56` (from the clock launch,
+235 lines sent, ~17.7k tokens). What is sent is routine only: launch jank (31 `FrameTracker`
+missed frames, the longest 118 ms), a handled exception returned to a caller, skipped Wi-Fi
+polls, satellite state, missing resources.
+
+The NFC restart loop of cases 2–6 had to go first: the image runs no NFC HAL, so the persistent
+NFC app restarts every few seconds. `pm disable` does not stop it (a persistent app is restarted
+anyway, and the state resets at boot); `pm uninstall --user 0 com.google.android.nfc` does. The
+script does that after boot, checks that no restart follows and puts the app back at the end.
+
+Three prompt rounds, three runs each (case 7 alone in the first, all seven cases after):
+
+| Runs | Prompt | Issues | `major` | Passed |
+|---|---|---|---|---|
+| `2026-12-31-6` to `-8` | as merged in "Summary order …" | 7 / 7 / 10 | 2/3 | 0/3 |
+| `-9` to `-11` | "warnings and errors that a healthy system logs routinely" (handled exceptions, skipped polls, missing optional resources, short launch jank) are left out, "a log with only these is a log without problems"; the summary "says the log looks normal" when there is no issue | 5 / 8 / 6 | 0/3 | 0/3 |
+| `-12` to `-14` | plus "A line whose effect the log does not show is not an issue, even at error level." | 0 / 4 / 5 | 0/3 | 2/3 |
+
+- Before, the model listed every E line, rated launch jank or a handled exception `major` and
+  never called the log normal: "Leave out routine warnings …" was read as warnings only, so
+  the old sentence now names warnings and errors.
+- In the second round every issue was `minor`, but the descriptions said "has no visible
+  effect" and the lines were listed anyway; the third sentence makes that the reason to leave a
+  line out. In `-12` the summary opens with "The log looks normal." and lists no issue.
+- The other six cases lost nothing real: every crash, the ANR, the slowness, the memory kills
+  and the NFC loop are still found, and they list fewer issues (ANR 8 → 5–7, low memory 5–7 →
+  3–4). The app-crash fallout was not an issue of its own in any of the last three runs.
+- `max_issues: 4` stays hard: a pass rate of 2/3 is the honest result, so `make eval` fails now
+  and then. The remaining issues are minor noise (an abandoned ImageReader, a null surface, a
+  missing recents folder).
+- One hard failure elsewhere, in `-12`: a hypothesis in the native-crash case cited line 3, the
+  `--------- beginning of kernel` header, which is not a record and was never sent. The CLI's
+  warning and the check caught it; it is the first such failure in over 50 graded runs, in a
+  hypothesis the change did not touch.
+- +98 input tokens per case for the two rounds (+58, +40). "The first issue is …" still appears
+  in about one summary in ten.
+
 ### Known limits
 
 1. Word lists are brittle both ways: a correct answer in other words fails a `mentions` check,
@@ -777,7 +820,7 @@ hard check in all six cases:
 4. Few runs per case (three for the current prompt): the model's answers vary, so a rare failure
    shows only over more runs. A pass rate over several runs is needed before trusting a prompt
    change.
-5. Six emulator cases only, so a prompt can be tuned to them. Missing: a clean log.
+5. Seven emulator cases only, so a prompt can be tuned to them.
 6. Expected files take a careful read of the log, and their line numbers belong to that exact
    file.
 7. The whole pipeline runs, so a failure can come from the filter or from the model; the
@@ -808,7 +851,11 @@ Because another project will import the local modules:
 ## Test data
 
 - `tests/fixtures/`: 3–5 small logs (emulator or hand-written, made-up values only), used by unit
-  tests, including one dedicated to redaction with fake sensitive values.
+  tests, including one dedicated to redaction with fake sensitive values (`redaction.log`).
+  `clean.log`: 78 lines of the clean capture's quiet minute (14:28:08–14:28:12), no rule fires.
+  It keeps the emulator's own Wi-Fi name (`AndroidWifi`), virtual MAC addresses
+  (`02:15:b2:00:00:0x`) and private IP (`10.0.2.16`): fixed, publicly known values of the
+  emulator, not of a real network.
 - `evals/cases/`: logs for `make eval`, each with the findings the digest is expected to contain.
   `simulator_medium_phone_api_37.txt`: a trimmed emulator capture around an ANR.
   `simulator_medium_phone_api_37_2_native_crash.txt`: a native service crash (`kill -SEGV` on the
@@ -820,8 +867,9 @@ Because another project will import the local modules:
   `simulator_medium_phone_api_37_4_native_app_crash.txt`, `…_5_high_cpu.txt` and
   `…_6_low_memory.txt`: a native crash in an app, CPU load and lmkd kills (see "Emulator cases
   4–6"); public IP addresses in the last two were replaced with documentation addresses
-  (`192.0.2.x`). Each case has its expected findings and CLI options in `<name>.expected.json`
-  (see "Evals").
+  (`192.0.2.x`). `…_7_clean.txt`: normal use with no problem (see "A clean log"), public IP
+  addresses replaced in the same way. Each case has its expected findings and CLI options in
+  `<name>.expected.json` (see "Evals").
 - All follow the rules in `tests/fixtures/README.md`; files are UTF-8 with LF line endings.
 
 ## Milestones and plan
@@ -834,7 +882,7 @@ Because another project will import the local modules:
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: payload on stdout, summary and `--show-redacted` on stderr; offline estimate with the over-budget exit 3; input decoded by the BOM; no records exits 1; tested without an API key. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done: structured output checked again in code, key only from `ANTHROPIC_API_KEY`, the same budget check as the dry run, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1; tested with a fake client, acceptance criteria 3–5 included. |
 | 6 | **Report** (Markdown and JSON). | Done: Markdown by default, JSON with `--json`, exact-output tests; usage and warnings on stderr. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case; on 2026-12-30 also runs with the native crash rules and, after a definition of `crash` in the prompt, four runs of the native case (all passed) and one of the other two, see "Evals"; three more cases (a native crash in an app with the default options, high CPU, low memory) and three runs of all six, every hard check passed after one word-list fix (see "Emulator cases 4–6"); on 2026-12-31 a prompt change for summary order, system kills and signals sent from outside, three runs of all six passed (see "Summary order, system kills, signals from outside"). Open: a clean log, and more runs for a pass rate. |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case; on 2026-12-30 also runs with the native crash rules and, after a definition of `crash` in the prompt, four runs of the native case (all passed) and one of the other two, see "Evals"; three more cases (a native crash in an app with the default options, high CPU, low memory) and three runs of all six, every hard check passed after one word-list fix (see "Emulator cases 4–6"); on 2026-12-31 a prompt change for summary order, system kills and signals sent from outside, three runs of all six passed (see "Summary order, system kills, signals from outside"); a clean log (case 7) and two more prompt sentences for it, after which it passed 2 of 3 runs (see "A clean log"). Open: more runs for a pass rate. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
@@ -851,12 +899,13 @@ not take time away from the MCP server.
 
 - **Done:** the local modules (parser, filters on the rule model, redaction), the dry run, the
   API call and the report.
-- **In progress:** the evals (milestone 7). The grading, the runner, six cases and the
-  recorded runs are done; a clean log and more runs complete it.
+- **In progress:** the evals (milestone 7). The grading, the runner, seven cases (a clean log
+  among them) and the recorded runs are done; more runs complete it.
 - **Next:** the slow-UI rule; the `init` rule for native service crashes; the issues paragraph
   of the prompt split into short lines (grouping, severity, kind, description), measured on its
   own, and with it another try at the NFC split (see "Summary order, system kills, signals from
-  outside"); more emulator logs in `tests/fixtures/` (definition of done, point 2). Changes to
+  outside"); more logs in `tests/fixtures/` with tests (definition of done, point 2; `clean.log`
+  is the first). Changes to
   the local modules stay limited to what the MCP server needs (a stable public surface).
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 

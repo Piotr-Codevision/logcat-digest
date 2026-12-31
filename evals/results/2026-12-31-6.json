@@ -1,0 +1,222 @@
+{
+  "date": "2026-12-31T14:42:25",
+  "passed": false,
+  "cases": [
+    {
+      "name": "simulator_medium_phone_api_37_7_clean",
+      "passed": false,
+      "error": "",
+      "usage": {
+        "input_tokens": 18743,
+        "output_tokens": 2524,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": false,
+          "hard": true,
+          "detail": "7 issues, at most 4"
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no crash issue: nothing crashed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no critical issue: nothing failed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no major issue: launch jank and routine errors are minor at most",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no issue for Wi-Fi's skipped polls ('Ignore this poll')",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The Google Search app (pid 5861) threw an UnsupportedOperationException from its public content provider, but the exception was written back to the caller's parcel and no process died. Around the same time Deskclock (pid 2813) hit a null-surface error, and the splash-exit and launcher close-to-home transitions dropped many frames. No crash or ANR appears in this excerpt.",
+        "issues": [
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.googlequicksearchbox:search (pid 5861) GsaPublicContentProvider",
+            "count": 2,
+            "line_numbers": [
+              2411,
+              2420
+            ],
+            "description": "A content provider query threw UnsupportedOperationException, which was returned to the caller through DatabaseUtils without crashing the process."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.deskclock (pid 2813) Surface",
+            "count": 1,
+            "line_numbers": [
+              2651
+            ],
+            "description": "Deskclock's view surface conversion failed because the surface was null."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "system_server ConsumerBase (ImageReader-864x1920)",
+            "count": 2,
+            "line_numbers": [
+              3198,
+              3303
+            ],
+            "description": "An ImageReader consumer was abandoned, which the log shows happening after the launcher close-to-home transition."
+          },
+          {
+            "severity": "minor",
+            "kind": "other",
+            "component": "SystemUI and launcher frame tracking (FrameTracker)",
+            "count": 31,
+            "line_numbers": [
+              2492,
+              2493,
+              2494,
+              2495,
+              2496,
+              2497,
+              2498,
+              2501,
+              2502,
+              2503,
+              2504,
+              2506,
+              2509,
+              2511,
+              2513,
+              2514,
+              2515,
+              2516,
+              2517,
+              3289,
+              3290,
+              3291,
+              3292,
+              3293,
+              3294,
+              3295,
+              3296,
+              3297,
+              3298,
+              3299,
+              3300
+            ],
+            "description": "Many frames were missed during the SPLASHSCREEN_EXIT_ANIM and LAUNCHER_APP_CLOSE_TO_HOME_FALLBACK transitions, mostly due to composer or app jank."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "system_server TaskPersister",
+            "count": 1,
+            "line_numbers": [
+              2789
+            ],
+            "description": "The recents directory is missing, so task persistence failed."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "system_server ImageReader_JNI",
+            "count": 2,
+            "line_numbers": [
+              3095,
+              3265
+            ],
+            "description": "A client tried to acquire more image buffers than maxImages allows."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "launcher (pid 1188) System",
+            "count": 2,
+            "line_numbers": [
+              2594,
+              3286
+            ],
+            "description": "A resource failed to call release or AbstractCursor.close, leaving a resource leak."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The ImageReader abandonment and the buffer acquisition warnings likely come from the app surfaces being torn down during the launcher close-to-home transition.",
+            "line_numbers": [
+              3198,
+              3303,
+              3095,
+              3265,
+              3289
+            ]
+          },
+          {
+            "statement": "The null surface in Deskclock may be linked to the same surface teardown and transition churn that caused the frame drops.",
+            "line_numbers": [
+              2651,
+              2492,
+              3289
+            ]
+          },
+          {
+            "statement": "The Google app exception is handled inside the provider call path and is probably not the cause of the frame drops or surface problems.",
+            "line_numbers": [
+              2411,
+              2420
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    4405 -> 235 (-95%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 0 hits; fatal_signal 0 hits; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~17,690 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    18,743 in, 2,524 out (model claude-haiku-5-5)"
+      ]
+    }
+  ]
+}

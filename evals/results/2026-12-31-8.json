@@ -1,0 +1,240 @@
+{
+  "date": "2026-12-31T14:43:04",
+  "passed": false,
+  "cases": [
+    {
+      "name": "simulator_medium_phone_api_37_7_clean",
+      "passed": false,
+      "error": "",
+      "usage": {
+        "input_tokens": 18743,
+        "output_tokens": 3075,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": false,
+          "hard": true,
+          "detail": "10 issues, at most 4"
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no crash issue: nothing crashed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no critical issue: nothing failed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no major issue: launch jank and routine errors are minor at most",
+          "passed": false,
+          "hard": true,
+          "detail": "matched by issue(s) 1"
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no issue for Wi-Fi's skipped polls ('Ignore this poll')",
+          "passed": false,
+          "hard": false,
+          "detail": "matched by issue(s) 5"
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The log shows no crash or ANR. The first issue is a Google Search provider (pid 5861) throwing UnsupportedOperationException from GsaPublicContentProvider.query while answering queries, which is returned to callers as an error. Around the same time, Deskclock launches show a task trampoline, dropped frames during the splash-screen exit and launcher close-to-home animations, and a null surface error in Deskclock. Several other recurring errors (Wi-Fi polling, satellite state, recents file access) appear with no visible user effect.",
+        "issues": [
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "com.google.android.googlequicksearchbox:search (pid 5861) GsaPublicContentProvider",
+            "count": 2,
+            "line_numbers": [
+              2411,
+              2420
+            ],
+            "description": "The content provider's query throws UnsupportedOperationException, and the exception is written back to the calling process's parcel."
+          },
+          {
+            "severity": "minor",
+            "kind": "other",
+            "component": "SurfaceFlinger / WindowManager jank (systemui, launcher)",
+            "count": 31,
+            "line_numbers": [
+              2492,
+              2494,
+              2513,
+              3289,
+              3290,
+              3291
+            ],
+            "description": "Many frames are reported as missed during SPLASHSCREEN_EXIT_ANIM and LAUNCHER_APP_CLOSE_TO_HOME_FALLBACK, mostly due to composer and application jank."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.deskclock (pid 2813) Surface",
+            "count": 1,
+            "line_numbers": [
+              2651
+            ],
+            "description": "Deskclock's Surface.fromSurface fails because the surface is null."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "ActivityTaskManager TaskTrampolineDetector",
+            "count": 1,
+            "line_numbers": [
+              1884
+            ],
+            "description": "A task trampoline is detected when Deskclock's HandleApiCalls activity hands off to DeskClock, which changes the task."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "WifiDataStall (system_server)",
+            "count": 22,
+            "line_numbers": [
+              1933,
+              2775,
+              3318,
+              3378,
+              3437,
+              3483,
+              3551,
+              3770,
+              3842,
+              3962,
+              4103,
+              4224,
+              4300,
+              4392
+            ],
+            "description": "Wi-Fi stats polls are ignored because newStats is null, repeating through the log with no visible effect."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "SatelliteController (phone)",
+            "count": 8,
+            "line_numbers": [
+              2730,
+              3390,
+              3503,
+              3798,
+              4006,
+              4256,
+              4345
+            ],
+            "description": "isSatelliteEnabled reports mIsSatelliteEnabled=null on each check, repeating periodically."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "ConsumerBase (system_server ImageReader)",
+            "count": 2,
+            "line_numbers": [
+              3198,
+              3303
+            ],
+            "description": "ImageReader consumers are abandoned, which may be a side effect of the animation or activity transitions."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "TaskPersister (system_server)",
+            "count": 1,
+            "line_numbers": [
+              2789
+            ],
+            "description": "The recents directory is missing, so recents file access fails."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "TransitionChain (system_server)",
+            "count": 1,
+            "line_numbers": [
+              2007
+            ],
+            "description": "A transition collect fails because the chain has no transition."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "Deskclock (pid 2813) resources",
+            "count": 1,
+            "line_numbers": [
+              1867
+            ],
+            "description": "Deskclock logs an invalid resource ID of 0x00000000."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The frame jank during the splash-screen exit and launcher close-to-home transitions likely follows the Deskclock task trampoline and launch.",
+            "line_numbers": [
+              1884,
+              2492,
+              3289
+            ]
+          },
+          {
+            "statement": "The GSA provider exceptions are probably unrelated to the Deskclock launch and jank, since they come from a different package and produce no crash.",
+            "line_numbers": [
+              2411
+            ]
+          },
+          {
+            "statement": "The Deskclock null surface error may be connected to the transition and frame jank in the same window, but the log does not prove it.",
+            "line_numbers": [
+              2651,
+              2492
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    4405 -> 235 (-95%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 0 hits; fatal_signal 0 hits; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~17,690 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    18,743 in, 3,075 out (model claude-haiku-5-5)"
+      ]
+    }
+  ]
+}

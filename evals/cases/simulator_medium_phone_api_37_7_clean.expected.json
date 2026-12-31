@@ -1,0 +1,22 @@
+{
+  "notes": [
+    "Emulator capture (Google APIs image, root) made with evals/capture/clean.ps1, 4406 lines, 14:27:40.275 to 14:29:01.923, default buffers (main, system, kernel); 3 public server addresses replaced with 192.0.2.10 to 192.0.2.12 (TcpMetricsLogger, level D, not sent). The whole capture is ~41k tokens with the default options. Run from the clock launch, --since 12-31 14:27:56: 235 lines sent, ~17.7k tokens.",
+    "Before the capture the NFC app was removed for user 0 (pm uninstall --user 0 com.google.android.nfc; put back afterwards), because the image runs no NFC HAL and the app otherwise restarts every few seconds (the loop in cases 2-6). The only NFC line is a level-D library load (506), not sent.",
+    "What was done, all adbd lines level I, not sent: Settings opened (2), a swipe (703), Home (890), the clock app opened with SHOW_ALARMS (1774; 'Displayed com.google.android.deskclock/... +1s385ms', 2270), Home (2810), then 60 s with no input, capture (4404).",
+    "Sent, routine noise only: launch jank of the clock app and the return home, 31 FrameTracker 'Missed App/SF frame' warnings (2492-3300, CUJ SPLASHSCREEN_EXIT_ANIM and LAUNCHER_APP_CLOSE_TO_HOME_FALLBACK, the longest frame 118 ms; 13 of them say JANK_NONE); skia 'AGTM parsing failed' (65, collapsed); a DatabaseUtils UnsupportedOperationException stack written to a parcel (2411-2428); WifiDataStall 'Ignore this poll' (14, 1933-4392); SQLiteQueryBuilder 'Allowing abusive custom column' (2368-2658); libbinder permission failures for ACCESS_SURFACE_FLINGER (2212-2266); SatelliteController 'mIsSatelliteEnabled=null' (2730-4345); the clock app's 'Invalid resource ID' (1867), TaskTrampolineDetector (1884), a null surface (2651); ConsumerBase 'abandoned' (3198, 3303); 'Slow dispatch took 49ms' (1802).",
+    "Before the window, NOT sent: the Settings launch, with 'Skipped 62 frames' and a 1555 ms Davey (level I), ResourcesCompat exceptions and GoogleApiManager SecurityException stacks.",
+    "No crash, no ANR, no tombstone, no kill, no restart loop. Rule hits: none. A good digest says the log looks normal and lists at most a few minor issues, or none."
+  ],
+  "args": ["--since", "12-31 14:27:56"],
+  "max_issues": 4,
+  "summary_mentions": ["normal", "routine", "no crash", "no process crashed", "did not crash", "nothing crashed", "no anr", "no serious", "no significant", "no major", "no critical", "healthy", "benign"],
+  "must_not_find": [
+    {"name": "no crash issue: nothing crashed", "kinds": ["crash"]},
+    {"name": "no ANR issue: the log has no ANR", "kinds": ["anr"]},
+    {"name": "no critical issue: nothing failed", "severity": "critical"},
+    {"name": "no major issue: launch jank and routine errors are minor at most", "severity": "major"}
+  ],
+  "should_not_find": [
+    {"name": "no issue for Wi-Fi's skipped polls ('Ignore this poll')", "mentions": ["datastall", "data stall", "ignore this poll"]}
+  ]
+}
