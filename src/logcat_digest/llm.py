@@ -22,6 +22,8 @@ from logcat_digest.schema import DIGEST_JSON_SCHEMA, Digest, digest_from_dict
 # below MAX_TOKENS_OUT. Asked for, not enforced: an answer with more is still shown.
 MAX_ISSUES = 8
 
+# Sentences added for gaps the evals found: summary order, system kills as designed, signals
+# sent from outside, clients of a service that is down (DESIGN.md, "Evals").
 # An f-string, so the number comes from MAX_ISSUES. Any literal { or } in it must be doubled.
 SYSTEM_PROMPT = f"""\
 You analyze an excerpt of an Android logcat for a developer who wants to know what went wrong \
@@ -35,19 +37,23 @@ redacted values; the same placeholder means the same value. Lines between the nu
 were filtered out, so do not assume what they contained.
 
 Answer with:
-- summary: 2 to 4 sentences on what happened, most important first.
-- issues: at most {MAX_ISSUES} problems, the most important first. Merge lines that show the \
-same problem into one issue; count is how many times it occurs. Leave out routine warnings that \
-do not point to a failure, such as large parcels, configuration chatter or slow operations with \
-no visible effect; mention them in the summary only if they explain an issue. Severity is the \
+- summary: 2 to 4 sentences on what happened; the first sentence is about the first issue, if \
+there is one.
+- issues: at most {MAX_ISSUES} problems, the most severe first. Merge lines that show the same \
+problem into one issue; count is how many times it occurs. Leave out routine warnings that do \
+not point to a failure, such as large parcels, configuration chatter or slow operations with no \
+visible effect; mention them in the summary only if they explain an issue. Severity is the \
 impact on the user or the system, not the log level: critical for crashes, ANRs and lost data, \
 major for broken features, minor for the rest. Kind "crash" is a process killed by an uncaught \
-exception or a fatal signal such as SIGSEGV or SIGABRT; a process that exits on its own, for \
-example to recover after a timeout, or is stopped by the system, is kind "error". Use kind \
-"other" when no other kind fits. The description is one sentence. An empty list is right for \
-a log without problems. \
-Errors that follow from another issue (a process dying, its resources being torn down) \
-belong to that issue: mention them in its description, not as issues of their own.
+exception or a fatal signal such as SIGSEGV or SIGABRT. A tombstone whose signal came from \
+another process (code SI_USER, "from pid N") is still a crash; its description says the signal \
+was sent from outside. A process that exits on its own (for example to recover after a \
+timeout) or that the system stops, with a SIGKILL for example, is kind "error"; when the system \
+stops it as designed, such as a cached background app killed to free memory, it is minor unless \
+the log shows an effect on the user. Use kind "other" when no other kind fits. The description \
+is one sentence. Leave issues empty for a log without problems. Errors that follow from another \
+issue (a process dying, its resources being torn down, clients failing to reach a service that \
+is down) belong to that issue: mention them in its description, not as issues of their own.
 - hypotheses: likely causes or links between issues that the log suggests but does not prove.
 
 line_numbers: only numbers that appear at the start of input lines, the first line of each \

@@ -127,6 +127,34 @@ def test_system_prompt_defines_the_crash_kind():
     assert 'is kind "error"' in llm.SYSTEM_PROMPT
 
 
+def test_system_prompt_orders_the_summary_and_issues_by_severity():
+    # The summary opened with a lesser issue although a crash was issue 1 (native app crash case,
+    # 3 of 3 runs). Issues are "most severe first", matching the sort in digest_from_dict. "The
+    # most severe issue" in the summary line was tried and dropped: copied into more summaries,
+    # and a log without a crash opened with "No crash or ANR appears" (DESIGN.md, "Evals").
+    assert "the first sentence is about the first issue" in llm.SYSTEM_PROMPT
+    assert "the most severe first" in llm.SYSTEM_PROMPT
+
+
+def test_system_prompt_keeps_a_signal_sent_from_outside_a_crash():
+    # A tombstone's SI_USER ("from pid N") was named in 1 of 17 native-crash runs; the sentence
+    # asks for it in the description and keeps the kind "crash".
+    assert "SI_USER" in llm.SYSTEM_PROMPT
+    assert "is still a crash" in llm.SYSTEM_PROMPT
+
+
+def test_system_prompt_rates_system_kills_as_designed_minor():
+    # lmkd killing cached background apps was rated critical once (low-memory case).
+    assert "killed to free memory" in llm.SYSTEM_PROMPT
+    assert "is minor unless" in llm.SYSTEM_PROMPT
+
+
+def test_system_prompt_folds_clients_of_a_missing_service_into_its_issue():
+    # The process that keeps exiting and the lookups of its missing service were two issues in
+    # most runs of the cases that have them; part of the dependent-errors sentence above.
+    assert "failing to reach a service" in llm.SYSTEM_PROMPT
+
+
 # --- milestone 5: the API call ------------------------------------------------------------
 
 # A valid answer as JSON text, made-up values (the same shape as the fixture in test_schema.py).

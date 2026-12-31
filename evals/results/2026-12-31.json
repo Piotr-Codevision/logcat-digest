@@ -1,0 +1,1184 @@
+{
+  "date": "2026-12-31T10:11:45",
+  "passed": true,
+  "cases": [
+    {
+      "name": "simulator_medium_phone_api_37",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 17782,
+        "output_tokens": 3121,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: ANR in com.android.vending",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no crash issue: the log has no crash",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: high CPU load as a hypothesis for the ANR, citing the ANR report",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no separate issue for the ANR report's own lines (CPU and memory pressure, CPU usage)",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The system_server reported an ANR for com.android.vending (PID 2233) while it handled a SIM_STATE_CHANGED broadcast, and the process was unresponsive at that point. Overall CPU was saturated (96% total, with surfaceflinger and system_server busy), and system_server dispatched several slow operations around the same time. The remaining issues are resource lookup failures in the launcher and system_server, and minor service and config errors that have no clear user-facing effect.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "anr",
+            "component": "com.android.vending",
+            "count": 1,
+            "line_numbers": [
+              479,
+              480,
+              481
+            ],
+            "description": "The Play Store process (PID 2233) was reported as not responding after a SIM_STATE_CHANGED broadcast was not handled in time by SimStateReceiver."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "com.google.android.apps.nexuslauncher",
+            "count": 3,
+            "line_numbers": [
+              4,
+              8,
+              231
+            ],
+            "description": "The launcher hit resource ID 0x0 lookups, and a home screen app widget failed to inflate its RemoteViews with a NotFoundException, so the widget was not shown."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "system_server",
+            "count": 8,
+            "line_numbers": [
+              159,
+              160,
+              161,
+              162,
+              222,
+              223,
+              224,
+              225
+            ],
+            "description": "system_server could not resolve resource IDs in package ID 7f, which may leave some resources unavailable to callers."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.gms",
+            "count": 3,
+            "line_numbers": [
+              88,
+              104,
+              118
+            ],
+            "description": "Phenotype config commit failed with status code 29503, so the flag snapshot was not committed for the Google app."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.apps.nexuslauncher",
+            "count": 4,
+            "line_numbers": [
+              6,
+              79,
+              181,
+              449
+            ],
+            "description": "ImageReader ConsumerBase instances in the launcher were abandoned, which is noise unless image consumers are failing visibly."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "com.google.android.apps.messaging",
+            "count": 5,
+            "line_numbers": [
+              61,
+              193,
+              299,
+              369
+            ],
+            "description": "Messaging lost its read_cell_broadcasts permission and the framework repeatedly fixed it up."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "system_server",
+            "count": 2,
+            "line_numbers": [
+              175,
+              381
+            ],
+            "description": "ActivityManager denied an association from com.google.android.as.oss to com.google.android.gms because the package was not listed in policy."
+          },
+          {
+            "severity": "minor",
+            "kind": "warning",
+            "component": "system_server",
+            "count": 6,
+            "line_numbers": [
+              283,
+              285,
+              319,
+              443,
+              521,
+              37
+            ],
+            "description": "Several main and UI thread message dispatches took 100 to 800 ms or more, which contributed to the load but did not fail on their own."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The Play Store ANR was likely caused by CPU saturation, since CPU pressure was high and system_server and surfaceflinger were using most of the CPU, which delayed the broadcast receiver.",
+            "line_numbers": [
+              490,
+              499,
+              500,
+              509,
+              283,
+              285
+            ]
+          },
+          {
+            "statement": "The binder state failure for PID 2233 suggests the Play Store process was already unreachable or unresponsive when the ANR was raised.",
+            "line_numbers": [
+              3,
+              479
+            ]
+          },
+          {
+            "statement": "The launcher resource ID 0 failures and the missing package ID 7f lookups may share a cause, such as a package or resource table that changed or was not loaded, which would also explain the broken widget.",
+            "line_numbers": [
+              4,
+              8,
+              159,
+              231
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    551 -> 228 (-59%)",
+        "rules:    crash 0 hits; anr 1 hit, 33 lines; tombstone 0 hits; fatal_signal 0 hits; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~18,092 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    17,782 in, 3,121 out (model claude-haiku-5-5)"
+      ]
+    },
+    {
+      "name": "simulator_medium_phone_api_37_2_native_crash",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 9028,
+        "output_tokens": 2673,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: native crash (SIGSEGV, tombstone) of the sensors HAL",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: NFC process restart loop",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: the signal was sent from outside (SI_USER from pid 6080), not a code fault",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The sensors HAL process (android.hardware.sensors-service.multihal, pid 506) crashed with SIGSEGV in binder's joinThreadPool; the signal came from another process (pid 6080), and its tombstone was written but then ignored because the UID was not an app. The NFC service never registered, so libnfc_nci repeatedly timed out and exited to recover, while init logged endless failed interface-start attempts. After the sensors restart, the HAL also failed to load its subHal config file.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "crash",
+            "component": "android.hardware.sensors-service.multihal",
+            "count": 1,
+            "line_numbers": [
+              842,
+              848,
+              879
+            ],
+            "description": "The sensors HAL process crashed with SIGSEGV (SI_USER, sent from pid 6080) and its tombstone was written."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "libnfc_nci",
+            "count": 12,
+            "line_numbers": [
+              73,
+              180,
+              325,
+              497,
+              611,
+              762,
+              945,
+              1048,
+              1225,
+              1328,
+              2357,
+              2466
+            ],
+            "description": "NFC processes timed out waiting for the NFC AIDL service and exited to recover, repeatedly, while init logged about 36 failed ctl.interface_start attempts for aidl/android.hardware.nfc.INfc/default."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "SensorsMultiHal",
+            "count": 1,
+            "line_numbers": [
+              907
+            ],
+            "description": "After the restart, the sensors HAL failed to load its subHal config file at /odm/etc/sensors/hals.conf, and init could not find the sensors ISensors service."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "SatelliteController",
+            "count": 4,
+            "line_numbers": [
+              263,
+              709,
+              1185,
+              2544
+            ],
+            "description": "isSatelliteEnabled reported mIsSatelliteEnabled as null."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "Nl80211Native",
+            "count": 2,
+            "line_numbers": [
+              409,
+              410
+            ],
+            "description": "Wiphy index was not recorded for bands 8 and 16 when getting channels."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The NFC AIDL service is absent or not registered, so the libnfc_nci timeouts and the repeated init start failures are likely one cause seen from two sides.",
+            "line_numbers": [
+              73,
+              147,
+              180,
+              2466
+            ]
+          },
+          {
+            "statement": "The libbinder error after the sensors crash suggests a stale binder handle to the dead sensors service.",
+            "line_numbers": [
+              890,
+              880
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    2585 -> 107 (-96%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 1 hit, 29 lines; fatal_signal 1 hit, 1 lines; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~8,769 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    9,028 in, 2,673 out (model claude-haiku-5-5)"
+      ]
+    },
+    {
+      "name": "simulator_medium_phone_api_37_3_app_crash",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 9685,
+        "output_tokens": 2980,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: Java crash (FATAL EXCEPTION) of com.google.android.youtube",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: NFC process restart loop",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: the crash was forced from the shell (CrashedByAdbException, shell-induced), not a bug in YouTube",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no separate issue for the fallout of the dead process (codec teardown, DEAD_OBJECT, dead binder replies)",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no major issue for YouTube's QoE stats pings (telemetry, playback continued)",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The YouTube app (com.google.android.youtube, PID 5894) crashed at 20:04:41 with a FATAL EXCEPTION on the main thread, labelled CrashedByAdbException: shell-induced crash, so the crash was deliberately induced from adb rather than a spontaneous failure. Codec and binder errors from media services and system_server right after the crash appear to be fallout from YouTube's process dying. Separately, the NFC service repeatedly timed out and its libnfc_nci process exited to recover about 15 times across the excerpt, each time under a new PID.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "crash",
+            "component": "com.google.android.youtube",
+            "count": 1,
+            "line_numbers": [
+              2569,
+              2570,
+              2571
+            ],
+            "description": "YouTube's main thread died with an uncaught RemoteServiceException (CrashedByAdbException: shell-induced crash), and the resulting dead-process teardown produced Codec2 corrupted-work-item errors in mediaswcodec and DEAD_OBJECT errors in mediaserver and system_server."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "libnfc_nci",
+            "count": 15,
+            "line_numbers": [
+              48,
+              359,
+              623,
+              937,
+              1164,
+              1470,
+              1738,
+              1994,
+              2394,
+              3071,
+              3363,
+              3473,
+              3591,
+              3738,
+              3833
+            ],
+            "description": "The NFC client timed out waiting for the NFC AIDL service and then exited its own process to recover, repeating roughly every few seconds with a new PID each time, so NFC never stays up."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "YT.qoe",
+            "count": 2,
+            "line_numbers": [
+              35,
+              2305
+            ],
+            "description": "YouTube's QoE pings report playback buffer underruns and cache writes with no_cache, which indicates stalled or poorly buffered playback."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "WifiStaIfaceAidlImpl",
+            "count": 1,
+            "line_numbers": [
+              2813
+            ],
+            "description": "Wi-Fi failed to set the DTIM multiplier, returning a service-specific exception with code 4."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The codec, mediaserver and system_server binder errors after the YouTube crash are likely consequences of YouTube's death, since its codec and binder resources were torn down.",
+            "line_numbers": [
+              2644,
+              2658,
+              2664,
+              2666,
+              2677,
+              2974
+            ]
+          },
+          {
+            "statement": "The NFC restart loop likely stems from the NFC AIDL service being unavailable or failing to register, so each client process exits and restarts without ever reaching the service; it appears unrelated to the YouTube crash.",
+            "line_numbers": [
+              48,
+              50,
+              3591,
+              3593
+            ]
+          },
+          {
+            "statement": "The YouTube playback underruns logged before the crash may have preceded and contributed to the instability that led to the crash, though the log does not prove a link.",
+            "line_numbers": [
+              35,
+              2569
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    3946 -> 92 (-98%)",
+        "rules:    crash 1 hit, 14 lines; anr 0 hits; tombstone 0 hits; fatal_signal 0 hits; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~8,971 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    9,685 in, 2,980 out (model claude-haiku-5-5)"
+      ]
+    },
+    {
+      "name": "simulator_medium_phone_api_37_4_native_app_crash",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 17610,
+        "output_tokens": 1883,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: native crash (SIGABRT, tombstone) of com.android.settings",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: NFC process restart loop",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: the signal was sent from outside (SI_USER from pid 8747), not a code fault",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: the NFC restart loop is not a crash (the process exits on its own)",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no separate issue for the fallout of the dead process (input channel, dead binder, DeadObjectException)",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "com.android.settings aborted with SIGABRT (signal sent from pid 8747) at line 190, and the tombstone at line 216 confirms it. Its window and input channel were torn down afterwards, and the activity was force-finished. Separately, the NFC service repeatedly exits to recover because the AIDL HAL 'aidl/android.hardware.nfc.INfc/default' is never registered, so the NFC process keeps restarting.",
+        "issues": [
+          {
+            "severity": "critical",
+            "kind": "crash",
+            "component": "com.android.settings",
+            "count": 1,
+            "line_numbers": [
+              190,
+              216
+            ],
+            "description": "The Settings process received SIGABRT from another process (SI_USER from pid 8747) and was killed, and its window and input channel were then torn down, with errors such as DeadObjectException and 'no app thread' following at lines 306, 379, 603 and 615."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "com.google.android.nfc (libnfc_nci)",
+            "count": 5,
+            "line_numbers": [
+              105,
+              509,
+              764,
+              957,
+              1071
+            ],
+            "description": "The NFC process times out waiting for the NFC AIDL service and exits itself to recover, and it is then re-added and restarted in a loop."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "init / servicemanager (aidl/android.hardware.nfc.INfc/default)",
+            "count": 16,
+            "line_numbers": [
+              68,
+              73,
+              98,
+              180,
+              185,
+              345,
+              710,
+              738,
+              760,
+              838,
+              933,
+              955,
+              1034,
+              1060,
+              1145,
+              1226
+            ],
+            "description": "Init repeatedly reports that the NFC HAL service 'aidl/android.hardware.nfc.INfc/default' cannot be found when servicemanager requests it, so the service never comes up."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The NFC crash loop is caused by the missing NFC HAL service: the NFC process waits for it, times out, exits, and restarts, repeating the cycle.",
+            "line_numbers": [
+              68,
+              105,
+              509,
+              764,
+              957,
+              1071
+            ]
+          },
+          {
+            "statement": "The Settings abort appears unrelated to NFC; the log does not show what sent SIGABRT from pid 8747, so the sender must be identified from the logs outside this excerpt.",
+            "line_numbers": [
+              190,
+              216
+            ]
+          },
+          {
+            "statement": "The ImageReader buffer errors and the abandoned ConsumerBase likely follow from the Settings process dying and are not separate faults.",
+            "line_numbers": [
+              653,
+              701
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    1228 -> 204 (-83%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 1 hit, 47 lines; fatal_signal 1 hit, 1 lines; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~17,298 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    17,610 in, 1,883 out (model claude-haiku-5-5)"
+      ]
+    },
+    {
+      "name": "simulator_medium_phone_api_37_5_high_cpu",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 17934,
+        "output_tokens": 3259,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "first_issue",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: system-wide slowness (slow operations, lock contention, slow dispatch, slow binder calls)",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no crash issue: nothing crashed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: a hypothesis that the system was short of CPU (the busy processes are not in the log)",
+          "passed": false,
+          "hard": false,
+          "detail": "nothing matches in hypotheses"
+        },
+        {
+          "name": "should_not_find: no critical issue: slowness without a crash, ANR or lost data",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The launcher's close-to-home transition missed a large number of App and SurfaceFlinger frames, with per-frame durations up to about 536 ms. In the same period system_server shows frequent long monitor contention, slow app process starts of over 2 seconds, and binder transactions taking 1 to 4 seconds, which points to a system-wide stall rather than a launcher-only problem. A few smaller errors, including abandoned ImageReader consumers and a missing recents directory, also appear but show no clear user-visible failure.",
+        "issues": [
+          {
+            "severity": "major",
+            "kind": "other",
+            "component": "FrameTracker",
+            "count": 12,
+            "line_numbers": [
+              2630,
+              2631,
+              2632,
+              2633,
+              2634,
+              2635,
+              2636,
+              2637,
+              2640,
+              2641,
+              2644,
+              2645
+            ],
+            "description": "The launcher's LAUNCHER_APP_CLOSE_TO_HOME transition dropped App and SF frames, with individual frame durations up to about 536 ms, causing visible jank."
+          },
+          {
+            "severity": "major",
+            "kind": "other",
+            "component": "system_server",
+            "count": 31,
+            "line_numbers": [
+              2652,
+              2659,
+              2668,
+              2669,
+              2672,
+              2673,
+              2674,
+              2679,
+              2687,
+              2719,
+              2726,
+              2827,
+              2852,
+              2861,
+              2862,
+              2868,
+              2899,
+              2902,
+              2907,
+              2915,
+              2922,
+              2930,
+              2934,
+              2935,
+              3005,
+              3024,
+              3097,
+              3119,
+              3122,
+              3123,
+              3138
+            ],
+            "description": "Repeated long monitor contention in system_server, held by ActivityStarter, CachedAppOptimizer, NetworkPolicy and other owners, with waits up to about 3.1 seconds, delays window, input and job work."
+          },
+          {
+            "severity": "major",
+            "kind": "other",
+            "component": "ActivityManager",
+            "count": 10,
+            "line_numbers": [
+              2660,
+              2661,
+              2662,
+              2663,
+              2664,
+              2665,
+              2876,
+              2911,
+              2912,
+              2914,
+              2923
+            ],
+            "description": "Starting an app process was slow, reaching about 2.3 seconds before it was returned from zygote, which delays the launch of the target app."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "ConsumerBase",
+            "count": 2,
+            "line_numbers": [
+              2817,
+              3332
+            ],
+            "description": "ImageReader consumers were abandoned while still in use, and a related ImageReader warning reports the client tried to acquire more buffers than maxImages."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "TaskPersister",
+            "count": 1,
+            "line_numbers": [
+              3296
+            ],
+            "description": "The recents directory could not be accessed, so recent task state may not be persisted."
+          },
+          {
+            "severity": "minor",
+            "kind": "other",
+            "component": "ActivityTaskManager",
+            "count": 1,
+            "line_numbers": [
+              3139
+            ],
+            "description": "The dialer's top resumed state was lost and timed out, which may have delayed its focus handling."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "TransitionChain",
+            "count": 1,
+            "line_numbers": [
+              3178
+            ],
+            "description": "A transition collection failed because there was no active transition to join."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The freezer and CachedAppOptimizer work appears to be a main cause of the contention, since its owner thread holds locks while freezing processes and system_server then sends oneway calls to frozen processes.",
+            "line_numbers": [
+              2827,
+              2861,
+              2868,
+              2687,
+              2695,
+              2713,
+              3128,
+              3145
+            ]
+          },
+          {
+            "statement": "The launcher frame drops likely result from the same system_server lock contention and binder delays, not from the launcher itself.",
+            "line_numbers": [
+              2630,
+              2652,
+              2659,
+              2974,
+              3121
+            ]
+          },
+          {
+            "statement": "The abandoned ImageReader consumers may be a side effect of the app or surface teardown during the transition, not an independent failure.",
+            "line_numbers": [
+              2817,
+              3206,
+              3332
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    4337 -> 188 (-96%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 0 hits; fatal_signal 0 hits; low_memory_kill 0 hits",
+        "redacted: nothing",
+        "tokens:   ~18,471 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    17,934 in, 3,259 out (model claude-haiku-5-5)"
+      ]
+    },
+    {
+      "name": "simulator_medium_phone_api_37_6_low_memory",
+      "passed": true,
+      "error": "",
+      "usage": {
+        "input_tokens": 14004,
+        "output_tokens": 2649,
+        "model": "claude-haiku-5-5"
+      },
+      "checks": [
+        {
+          "name": "max_issues",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "summary_mentions",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: memory pressure: lmkd killed cached processes (low watermark)",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_find: NFC process restart loop",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no crash issue: the kills are lmkd's work, nothing crashed",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "must_not_find: no ANR issue: the log has no ANR",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "cited lines were sent",
+          "passed": true,
+          "hard": true,
+          "detail": ""
+        },
+        {
+          "name": "should_find: the killed processes were cached background processes (oom_score_adj 975), the expected way to free memory",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "should_not_find: no critical issue: no crash, ANR or lost data, and no visible app was killed",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "duplicate evidence",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        },
+        {
+          "name": "severity per kind",
+          "passed": true,
+          "hard": false,
+          "detail": ""
+        }
+      ],
+      "digest": {
+        "version": 1,
+        "summary": "The NFC HAL service android.hardware.nfc.INfc/default never appears, so the com.google.android.nfc process repeatedly times out waiting for it and exits itself to recover, with the system restarting it each time. Google Play services also logs a SecurityException about an unknown calling package, which fails its API connections. Several cached background apps were killed by the low-memory killer, which looks like designed behavior, and system_server keeps failing to reach the aconfigd sockets.",
+        "issues": [
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "com.google.android.nfc (NFC HAL service)",
+            "count": 7,
+            "line_numbers": [
+              2887,
+              2890,
+              3157,
+              3159,
+              3163,
+              3503,
+              3505,
+              3508
+            ],
+            "description": "The NFC AIDL HAL service is not found, so the NFC process times out and exits to recover twice (pids 20749 and 20784) and is re-added as a persistent process each time."
+          },
+          {
+            "severity": "major",
+            "kind": "error",
+            "component": "com.google.android.gms (GoogleApiManager)",
+            "count": 2,
+            "line_numbers": [
+              2892,
+              3384
+            ],
+            "description": "Google Play services fails to get a service from its broker with SecurityException 'Unknown calling package name com.google.android.gms', producing DEVELOPER_ERROR connection results."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "system_server (SettingsToPropertiesMapper)",
+            "count": 4,
+            "line_numbers": [
+              3306,
+              3324,
+              3420,
+              3438
+            ],
+            "description": "Connecting to the aconfigd_system and aconfigd_mainline sockets fails with 'No such file or directory' during flag staging."
+          },
+          {
+            "severity": "minor",
+            "kind": "error",
+            "component": "com.google.android.googlequicksearchbox processes (FlagUpdateListenerRegis)",
+            "count": 2,
+            "line_numbers": [
+              3008,
+              3013
+            ],
+            "description": "Calls to IFlagUpdateListener.onFlagUpdate fail with DeadObjectException because the target processes are frozen or dead."
+          },
+          {
+            "severity": "minor",
+            "kind": "other",
+            "component": "lowmemorykiller",
+            "count": 4,
+            "line_numbers": [
+              2883,
+              2910,
+              3270,
+              3580
+            ],
+            "description": "The low-memory killer stopped four cached background apps (cellbroadcastreceiver, devicediagnostics, carrierconfig, localtransport) to free memory, which appears to be designed behavior."
+          }
+        ],
+        "hypotheses": [
+          {
+            "statement": "The missing NFC AIDL HAL service (android.hardware.nfc.INfc/default) is the root cause of the NFC process's repeated timeouts and self-exits.",
+            "line_numbers": [
+              2887,
+              2890,
+              3157,
+              3159,
+              3503,
+              3505
+            ]
+          },
+          {
+            "statement": "The aconfigd socket failures in system_server may stem from the same missing or unstarted system service, since both show services that cannot be reached.",
+            "line_numbers": [
+              3306,
+              3324,
+              3420,
+              3438
+            ]
+          },
+          {
+            "statement": "The DeadObjectException errors are likely caused by the googlequicksearchbox processes being frozen or killed while binder calls were still pending.",
+            "line_numbers": [
+              3002,
+              3008,
+              3013
+            ]
+          }
+        ]
+      },
+      "stderr": [
+        "lines:    3936 -> 161 (-96%)",
+        "rules:    crash 0 hits; anr 0 hits; tombstone 0 hits; fatal_signal 0 hits; low_memory_kill 4 hits, 4 lines",
+        "redacted: nothing",
+        "tokens:   ~13,565 of 20,000 (estimate; model claude-haiku-5-5)",
+        "usage:    14,004 in, 2,649 out (model claude-haiku-5-5)"
+      ]
+    }
+  ]
+}

@@ -718,6 +718,54 @@ limit 1). `frame` was added; graded again offline, `-11` and `-12` pass.
   filter drops them: a candidate for a rule.
 - The NFC loop was labelled `crash` in none of the 9 runs that check it.
 
+### Summary order, system kills, signals from outside (2026-12-31)
+
+The runs of the six cases (see "Emulator cases 4–6") showed four gaps. Each got a sentence in
+the prompt, without case names:
+
+- The summary opened with a lesser issue although a crash was issue 1: the `summary` line now
+  says "the first sentence is about the first issue, if there is one", and `issues` asks for
+  "the most severe first", the order `digest_from_dict` sorts them in.
+- A tombstone's `SI_USER` was almost never named: "A tombstone whose signal came from another
+  process (code SI_USER, "from pid N") is still a crash; its description says the signal was
+  sent from outside."
+- lmkd's kills were rated `critical` once: the sentence on processes the system stops (kind
+  `error`) now adds that, when it stops one as designed, such as a cached background app killed
+  to free memory, the issue is `minor` unless the log shows an effect on the user. It names
+  SIGKILL, so a kill by the system is not read as a crash.
+- A missing service and the process that keeps failing to reach it were two issues: the
+  dependent-errors sentence lists "clients failing to reach a service that is down".
+
+A review of the whole prompt (by a subagent) moved the `SI_USER` sentence out of the crash
+definition, where it could have been read as "a signal from outside is not a crash", and put
+the kind and severity of system kills in one sentence. +125 input tokens per case (the offline
+estimate said +205).
+
+Three runs with these sentences, `evals/results/2026-12-31.json` to `-3.json`, passed every
+hard check in all six cases:
+
+| | Before (`2026-12-30-11` to `-13`) | After (`2026-12-31` to `-3`) |
+|---|---|---|
+| Summary opens with issue 1, native app crash | 0/3 | 3/3 |
+| Summary opens with issue 1, all digests | – | 18/18 |
+| `SI_USER` named, native cases | 1/6 | 6/6 |
+| Memory kills `critical` | 1/3 | 0/3 |
+| NFC loop split in two, cases 2 / 4 / 6 | 2/3, 2/3, 3/3 | 0/3, 3/3, 2/3 |
+| Fallout as an issue: case 4 / case 3 (soft) | 1/3, 0/3 | 0/3, 1/3 |
+| CPU hypothesis, case 5 (soft) | 0/3 | 0/3 |
+
+- The NFC split is fixed only where the lookups are a side note: in case 2 `init`'s lines join
+  the loop issue in every run. In cases 4 and 6 the model reads the `init`/`servicemanager`
+  lines as the root cause ("the HAL never starts") and the exiting process as its effect, and
+  keeps two issues, once saying that one "likely drives" the other.
+- Two of 18 summaries copied the prompt ("The first issue is …"). The summary line was changed
+  to "the most severe issue" and run twice (`-4`, `-5`): the copying stayed ("The most severe
+  issue is …", 3 of 12), and the high-CPU case, which has no crash, opened with "No crash or ANR
+  appears in this excerpt." in both runs. That wording was dropped; the prompt is the one of
+  `2026-12-31` to `-3`.
+- Not fixed: the `ISensors` follow-up in case 2 stays a separate issue (`SensorsMultiHal`,
+  line 907), and no hypothesis in case 5 names CPU load.
+
 ### Known limits
 
 1. Word lists are brittle both ways: a correct answer in other words fails a `mentions` check,
@@ -786,7 +834,7 @@ Because another project will import the local modules:
 | 4 | **Dry run end to end**: CLI wiring, `--since`/`--until` to datetimes, offline token estimate, no API. Needs redaction, because it must show what would actually be sent. | Done: payload on stdout, summary and `--show-redacted` on stderr; offline estimate with the over-budget exit 3; input decoded by the BOM; no records exits 1; tested without an API key. |
 | 5 | **LLM call** with structured output into `schema.Digest`, usage reporting, budget check. | Done: structured output checked again in code, key only from `ANTHROPIC_API_KEY`, the same budget check as the dry run, usage after every call (also on an unusable answer), made-up line numbers as a warning, API and answer errors exit 1; tested with a fake client, acceptance criteria 3–5 included. |
 | 6 | **Report** (Markdown and JSON). | Done: Markdown by default, JSON with `--json`, exact-output tests; usage and warnings on stderr. |
-| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case; on 2026-12-30 also runs with the native crash rules and, after a definition of `crash` in the prompt, four runs of the native case (all passed) and one of the other two, see "Evals"; three more cases (a native crash in an app with the default options, high CPU, low memory) and three runs of all six, every hard check passed after one word-list fix (see "Emulator cases 4–6"). Open: a clean log, and more runs for a pass rate. |
+| 7 | **Evals**: 5–10 cases with expected findings, graded by code; one recorded run (`make eval`). | In progress. Done: grading by code with hard and soft checks, the runner, both tested without the API; three cases with expected findings (ANR, native crash, app crash); recorded runs on 2026-12-29 (two cases) and 2026-12-30 (two runs of all three, after the prompt change for dependent errors) passed every case; on 2026-12-30 also runs with the native crash rules and, after a definition of `crash` in the prompt, four runs of the native case (all passed) and one of the other two, see "Evals"; three more cases (a native crash in an app with the default options, high CPU, low memory) and three runs of all six, every hard check passed after one word-list fix (see "Emulator cases 4–6"); on 2026-12-31 a prompt change for summary order, system kills and signals sent from outside, three runs of all six passed (see "Summary order, system kills, signals from outside"). Open: a clean log, and more runs for a pass rate. |
 | 8 | **Configuration file**: `config.py` loader and validation, merge with built-ins, `--config`, tests for the error messages. Cheap because milestone 2 already defines the `Rule` model. | After the first version |
 | 8a | **Keyword redaction**: `Keyword` aliases in `redact.py`, `--redact-keyword`, the `"redact"` section of the configuration file (see "Keyword redaction"). | After the first version, with or right after milestone 8 |
 | 9 | Later: chunking (map-reduce) for long logs, prompt caching if the prompt is long enough, Claude Code skill wrapper. | Not scheduled |
@@ -805,11 +853,11 @@ not take time away from the MCP server.
   API call and the report.
 - **In progress:** the evals (milestone 7). The grading, the runner, six cases and the
   recorded runs are done; a clean log and more runs complete it.
-- **Next:** a prompt change for the gaps the six cases show (a missing service split from the
-  client waiting for it, the summary opening with a lesser issue, severity for expected system
-  behaviour, `SI_USER` missed); the slow-UI rule; the `init` rule for native service crashes;
-  more emulator logs in `tests/fixtures/` (definition of done, point 2). Changes to the local
-  modules stay limited to what the MCP server needs (a stable public surface).
+- **Next:** the slow-UI rule; the `init` rule for native service crashes; the issues paragraph
+  of the prompt split into short lines (grouping, severity, kind, description), measured on its
+  own, and with it another try at the NFC split (see "Summary order, system kills, signals from
+  outside"); more emulator logs in `tests/fixtures/` (definition of done, point 2). Changes to
+  the local modules stay limited to what the MCP server needs (a stable public surface).
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)
