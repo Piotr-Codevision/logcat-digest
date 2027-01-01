@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from logcat_digest import filters, rules
-from logcat_digest.parser import parse_lines
+from logcat_digest.parser import LogRecord, parse_lines
 
 # Line numbers (1-based) are noted below; tests refer to them.
 SAMPLE_LOG = """\
@@ -854,11 +854,15 @@ def test_empty_input_gives_empty_result():
 EVAL_CASE = Path(__file__).parent.parent / "evals" / "cases" / "simulator_medium_phone_api_37.txt"
 
 
+def _records_by_path(path: Path) -> list[LogRecord]:
+    # A fixed year: the capture has none, and the result must not depend on today's date.
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    return parse_lines(lines, year=2026)
+
+
 @pytest.fixture(scope="module")
 def eval_records():
-    # A fixed year: the capture has none, and the result must not depend on today's date.
-    lines = EVAL_CASE.read_text(encoding="utf-8").splitlines(keepends=True)
-    return parse_lines(lines, year=2026)
+    return _records_by_path(EVAL_CASE)
 
 
 def test_eval_case_anr_block_ends_at_the_end_of_the_report(eval_records):
@@ -892,8 +896,7 @@ def test_eval_case_native_crash_is_kept_by_both_rules():
     # "F libc: Fatal signal", 848-876 the crash_dump64 report from "*** *** ***" to the end of
     # the backtrace. No DEBUG line of that thread follows, so `follow` ends the block at 876.
     # The stats are the numbers the CLI prints on its "rules:" line with --level E --dry-run.
-    lines = NATIVE_CRASH_CASE.read_text(encoding="utf-8").splitlines(keepends=True)
-    records = parse_lines(lines, year=2026)
+    records = _records_by_path(NATIVE_CRASH_CASE)
 
     blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
     tombstone = only_block(blocks, "tombstone")
@@ -923,8 +926,7 @@ def test_eval_case_low_memory_kills_are_kept_in_the_window():
     # all four reach the model; without the rule none would. The stats are the numbers the CLI
     # prints on its "rules:" line; they count every block even when the window drops its lines,
     # so the kept-lines check is what tests the window.
-    lines = LOW_MEMORY_CASE.read_text(encoding="utf-8").splitlines(keepends=True)
-    records = parse_lines(lines, year=2026)
+    records = _records_by_path(LOW_MEMORY_CASE)
 
     blocks = filters.find_blocks(records, rules.BUILTIN_RULES)
     low_memory_kills = [b for b in blocks if b.rule == "low_memory_kill"]
@@ -954,9 +956,7 @@ CLEAN_LOG = Path(__file__).parent / "fixtures" / "clean.log"
 
 @pytest.fixture(scope="module")
 def clean_records():
-    # A fixed year: the capture has none, and the result must not depend on today's date.
-    lines = CLEAN_LOG.read_text(encoding="utf-8").splitlines(keepends=True)
-    return parse_lines(lines, year=2026)
+    return _records_by_path(CLEAN_LOG)
 
 
 def test_clean_log_parses_one_record_per_line(clean_records):
@@ -983,3 +983,52 @@ def test_clean_log_default_filter_keeps_exactly_its_warnings_and_errors(clean_re
     # and 64), so the test states the rule instead of a list typed in.
     expected = [r.line_no for r in clean_records if filters.level_at_least(r.level, "W")]
     assert kept_lines(run_filter(clean_records)) == expected
+
+
+# --- tests/fixtures/crash.log and anr.log ------------------------------------------------------
+
+# Two slices of emulator eval cases. Rules for the files: tests/fixtures/README.md.
+# crash.log: lines 2560-2600 of the app-crash case (case 3). The FATAL EXCEPTION block is lines
+#   10-23, each frame a record of its own (AndroidRuntime prints a header on every line).
+# anr.log: lines 470-520 of the ANR case (case 1). The ANR report is lines 10-42.
+CRASH_LOG = Path(__file__).parent / "fixtures" / "crash.log"
+ANR_LOG = Path(__file__).parent / "fixtures" / "anr.log"
+
+
+@pytest.fixture(scope="module")
+def crash_records():
+    return _records_by_path(CRASH_LOG)
+
+
+@pytest.fixture(scope="module")
+def anr_records():
+    return _records_by_path(ANR_LOG)
+
+
+def test_crash_log_buffer_marker_is_a_continuation_line(crash_records):
+    # logcat's buffer markers ("--------- beginning of crash") have no header, so they are not
+    # records: the parser attaches line 9 to the record before it, line 8 (DESIGN.md open
+    # questions, orphan lines). The file has 41 lines, so 40 records.
+    by_line = {r.line_no: r for r in crash_records}
+    assert len(crash_records) == 40
+    assert 9 not in by_line
+    assert by_line[8].continuation == ((9, "--------- beginning of crash"),)
+
+
+def test_crash_log_keeps_the_crash_block_past_level_and_tag_filters(crash_records):
+    # Acceptance criterion 6 on a real capture: --level E drops line 8 (D) and every other line
+    # (I/W), and the tag filter names only "resolv", not AndroidRuntime. The crash rule still
+    # keeps the FATAL EXCEPTION block, lines 10-23, and nothing else.
+    result = run_filter(crash_records, min_level="E", tags=("resolv",))
+    assert kept_lines(result) == list(range(10, 24))
+    assert result.stats.rule_hits["crash"] == 1
+
+
+def test_anr_log_keeps_the_anr_block_past_level_and_tag_filters(anr_records):
+    # Acceptance criterion 6 on a real capture: the tag filter names only TelephonyProvider, not
+    # ActivityManager, and --level E drops every D/I/W line. The ANR rule still keeps the ANR
+    # report, lines 10-42; outside it, the basic filters decide alone: line 45 is the only
+    # TelephonyProvider E line, and line 1 (ActivityManager, I) stays out.
+    result = run_filter(anr_records, min_level="E", tags=("TelephonyProvider",))
+    assert kept_lines(result) == [*range(10, 43), 45]
+    assert result.stats.rule_hits["anr"] == 1

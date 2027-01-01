@@ -88,7 +88,7 @@ what would be sent, and never calls the API (see "Dry run output").
 | File | Responsibility | Main input → output |
 |---|---|---|
 | `cli.py` | Argument parsing and orchestration of the pipeline; exit codes; user-facing messages. No business logic. | argv → exit code |
-| `parser.py` | Parse the `threadtime` format into records. Keep unparsable lines (e.g. `--------- beginning of main`, stack-trace continuations) attached to the previous record, never silently drop them. | text lines → `LogRecord(line_no, timestamp, pid, tid, level, tag, message)` |
+| `parser.py` | Parse the `threadtime` format into records. Keep unparsable lines (e.g. `--------- beginning of main`, stack-trace continuations) attached to the previous record, never silently drop them. | text lines → `LogRecord(line_no, timestamp, pid, tid, level, tag, message, continuation)`, a frozen dataclass |
 | `rules.py` | The `Rule` data model and the built-in rules (crash, ANR, tombstone, boot loop). Pure data plus small helpers; no matching logic. | — |
 | `filters.py` | Applies rules and options: level / tag / time-window filters; collapsing repeated lines into one with a counter; extraction of matched blocks with their context; critical blocks (`FATAL EXCEPTION`, `ANR in`, stack traces, tombstones) are always kept whole regardless of filters. Reports line counts before/after and hits per rule. | records + rules + options → reduced records + stats |
 | `config.py` | _Planned after the first version._ Loads and validates a configuration file into rules and filter options; clear errors naming the offending rule. | file → rules + options |
@@ -856,6 +856,10 @@ Because another project will import the local modules:
   It keeps the emulator's own Wi-Fi name (`AndroidWifi`), virtual MAC addresses
   (`02:15:b2:00:00:0x`) and private IP (`10.0.2.16`): fixed, publicly known values of the
   emulator, not of a real network.
+  `crash.log`: 41 lines of the app-crash case around its FATAL EXCEPTION block (lines 10-23);
+  line 9 is the `beginning of crash` marker, a continuation line of line 8. `anr.log`: 51 lines
+  of the ANR case around its ANR report (lines 10-42). Both test acceptance criterion 6 on a
+  real capture.
 - `evals/cases/`: logs for `make eval`, each with the findings the digest is expected to contain.
   `simulator_medium_phone_api_37.txt`: a trimmed emulator capture around an ANR.
   `simulator_medium_phone_api_37_2_native_crash.txt`: a native service crash (`kill -SEGV` on the
@@ -898,15 +902,15 @@ The local modules come first, because the `adb` MCP server depends on them; the 
 not take time away from the MCP server.
 
 - **Done:** the local modules (parser, filters on the rule model, redaction), the dry run, the
-  API call and the report.
+  API call and the report; four logs in `tests/fixtures/` with tests (definition of done,
+  point 2).
 - **In progress:** the evals (milestone 7). The grading, the runner, seven cases (a clean log
   among them) and the recorded runs are done; more runs complete it.
 - **Next:** the slow-UI rule; the `init` rule for native service crashes; the issues paragraph
   of the prompt split into short lines (grouping, severity, kind, description), measured on its
   own, and with it another try at the NFC split (see "Summary order, system kills, signals from
-  outside"); more logs in `tests/fixtures/` with tests (definition of done, point 2; `clean.log`
-  is the first). Changes to
-  the local modules stay limited to what the MCP server needs (a stable public surface).
+  outside"). Changes to the local modules stay limited to what the MCP server needs (a stable
+  public surface).
 - **After that:** the configuration file (milestone 8) and keyword redaction (8a).
 
 ## Definition of done (first version)

@@ -1,0 +1,41 @@
+12-29 20:04:41.440   486  7693 I resolv  : GetAddrInfoHandler::run: network access blocked for uid 10180 dns_netid 100
+12-29 20:04:41.441   548   609 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-29 20:04:41.476   486  7696 I resolv  : GetAddrInfoHandler::run: {100 100 100 983140 10180 0}
+12-29 20:04:41.476   486  7696 I resolv  : GetAddrInfoHandler::run: network access blocked for uid 10180 dns_netid 100
+12-29 20:04:41.481   548   548 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-29 20:04:41.495   486  7698 I resolv  : GetAddrInfoHandler::run: {100 100 100 983140 10180 0}
+12-29 20:04:41.495   486  7698 I resolv  : GetAddrInfoHandler::run: network access blocked for uid 10180 dns_netid 100
+12-29 20:04:41.515  5894  5894 D AndroidRuntime: Shutting down VM
+--------- beginning of crash
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: FATAL EXCEPTION: main
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: Process: com.google.android.youtube, PID: 5894
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: android.app.RemoteServiceException$CrashedByAdbException: shell-induced crash
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2505)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.app.ActivityThread.-$$Nest$mthrowRemoteServiceException(ActivityThread.java:0)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2860)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.os.Handler.dispatchMessageImpl(Handler.java:142)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.os.Handler.dispatchMessage(Handler.java:126)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.os.Looper.loopOnce(Looper.java:285)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.os.Looper.loop(Looper.java:390)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at android.app.ActivityThread.main(ActivityThread.java:9884)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at java.lang.reflect.Method.invoke(Native Method)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:575)
+12-29 20:04:41.515  5894  5894 E AndroidRuntime: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:906)
+12-29 20:04:41.522   486  7701 I resolv  : GetAddrInfoHandler::run: {100 100 100 983140 10180 0}
+12-29 20:04:41.522   486  7701 I resolv  : GetAddrInfoHandler::run: network access blocked for uid 10180 dns_netid 100
+12-29 20:04:41.534   486  7702 I resolv  : GetAddrInfoHandler::run: {100 100 100 983140 10180 0}
+12-29 20:04:41.535   486  7702 I resolv  : GetAddrInfoHandler::run: network access blocked for uid 10180 dns_netid 100
+12-29 20:04:41.536   733  7703 I DropBoxManagerService: add tag=system_app_crash isTagEnabled=true flags=0x2
+12-29 20:04:41.549   548   609 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-29 20:04:41.557   733  1604 W ActivityTaskManager:   Force finishing activity com.google.android.youtube/.app.honeycomb.Shell$HomeActivity
+12-29 20:04:41.561   733  1604 W TransitionChain: Combining AR.finish-force-crash into #33(CLOSE|R|0x10) from finishTopCrash
+12-29 20:04:41.567   486  7704 I resolv  : GetAddrInfoHandler::run: {100 100 100 983140 10180 0}
+12-29 20:04:41.567   486  7704 I resolv  : GetAddrInfoHandler::run: network access blocked for uid 10180 dns_netid 100
+12-29 20:04:41.566  1656  1734 V WindowManagerShell: Transition requested (#33): android.os.BinderProxy@7650543 TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=9 effectiveUid=10171 seqId=0 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.google.android.youtube/.app.honeycomb.Shell$HomeActivity } baseActivity=ComponentInfo{com.google.android.youtube/com.google.android.apps.youtube.app.watchwhile.MainActivity} topActivity=ComponentInfo{com.google.android.youtube/com.google.android.apps.youtube.app.watchwhile.MainActivity} origActivity=ComponentInfo{com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity} realActivity=ComponentInfo{com.google.android.youtube/com.google.android.apps.youtube.app.watchwhile.MainActivity} realActivityIsAppLockEnabled=false numActivities=1 lastActiveTime=5550571 supportsMultiWindow=true supportsMultiWindowWithoutConstraints=true resizeMode=2 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.os.BinderProxy@1f5e643} topActivityType=1 pictureInPictureParams=PictureInPictureParams( aspectRatio=16/9 expandedAspectRatio=null sourceRectHint=Rect(0, 63 - 1080, 670) hasSetActions=false hasSetPrimaryAction=false hasSetOverlayActions=false hasSetCloseAction=false isAutoPipEnabled=false isSeamlessResizeEnabled=false title=null subtitle=null isLaunchIntoPip=false) shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 0 - 0, 0) topActivityInfo=ActivityInfo{26fd7c0 com.google.android.youtube.app.honeycomb.Shell$HomeActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isInteractive=true isVisible=true isVisibleRequested=true isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=null leafTaskBoundsFromOptions= false capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=503 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false isLeafTask= true eligibleForLetterboxEducation= false isLetterboxEducationEnabled= true isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 0 - 1080, 2400) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null topNonResizableActivityAspectRatio=-1.0 idealTaskOrientation=-1} topActivityMainWindowFrame=null}, pipChange = null, remoteTransitionInfo = null, displayChanges = null, requestedLocation = null, userChange = null, windowingLayerChange = null, fullscreenRequestChange = null, flags = 16, debugId = 33 }
+12-29 20:04:41.578  1656  1734 V ShellDesktopMode: skipping handleRequest reason=triggerTask's display doesn't support desktop mode
+12-29 20:04:41.583   733  1604 V WindowManager: Defer transition id=33 for TaskFragmentTransaction=android.os.Binder@1f57055 organizer (pid=2031, uid=10198)
+12-29 20:04:41.588   486  7705 I resolv  : GetAddrInfoHandler::run: {100 100 100 983140 10180 0}
+12-29 20:04:41.588   486  7705 I resolv  : GetAddrInfoHandler::run: network access blocked for uid 10180 dns_netid 100
+12-29 20:04:41.595   548   696 I libbinder.BpBinder: onLastStrongRef automatically unlinking death recipients for binder (0x7c01f468ff30) with descriptor: '(not cached)'
+12-29 20:04:41.597   548   548 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-29 20:04:41.597   548   548 W skia    : AGTM parsing failed flags.readFromStream(s) at 159

@@ -3,15 +3,11 @@
 The sample log below is hand-written; all values are made up (see tests/fixtures/README.md).
 """
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
-from logcat_digest import parser
-
-# Until parse_lines() exists, every test in this file is skipped instead of failing, so
-# `make check` stays green. Delete these two lines once the function is implemented.
-parse_lines = getattr(parser, "parse_lines", None)
-pytestmark = pytest.mark.skipif(parse_lines is None, reason="parse_lines not implemented yet")
-
+from logcat_digest.parser import parse_lines
 
 # Line numbers (1-based) are noted on the right; tests refer to them.
 SAMPLE_LOG = """\
@@ -83,6 +79,12 @@ def test_continuation_lines_keep_their_line_numbers(by_line):
         (10, "    a continuation line without a header"),
         (11, "--------- beginning of crash"),
     )
+
+
+def test_records_cannot_be_changed(by_line):
+    """LogRecord is frozen: a later stage makes a new record with dataclasses.replace()."""
+    with pytest.raises(FrozenInstanceError):
+        by_line[2].message = "changed"
 
 
 def test_empty_input():
