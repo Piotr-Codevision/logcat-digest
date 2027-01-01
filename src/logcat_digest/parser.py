@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 # 12-04 15:49:11.969   680  1205 W system_server: AIBinder_linkToDeath is being called.
@@ -18,7 +19,14 @@ LOGCAT_PATTERN = re.compile(
 ContinuationLine = tuple[int, str]
 
 
+@dataclass(frozen=True)
 class LogRecord:
+    """One logcat record (a line with a header) and the lines without one attached to it.
+
+    Frozen: a later stage that needs other values makes a new record with dataclasses.replace(),
+    so no stage changes a record another stage still holds.
+    """
+
     line_no: int
     timestamp: datetime
     pid: int
@@ -27,16 +35,6 @@ class LogRecord:
     tag: str
     message: str
     continuation: tuple[ContinuationLine, ...] = ()
-
-    def __init__(self, line_no, timestamp, pid, tid, level, tag, message):
-        self.line_no = line_no
-        self.timestamp = timestamp
-        self.pid = pid
-        self.tid = tid
-        self.level = level
-        self.tag = tag
-        self.message = message
-        self.continuation = ()
 
     def __str__(self) -> str:
         ts = self.timestamp.strftime("%m-%d %H:%M:%S.%f")[:-3]
@@ -78,7 +76,9 @@ def parse_lines(lines: Iterable[str], year: int | None = None) -> list[LogRecord
         if record is not None:
             records.append(record)
         elif records and text:
+            # A line without a header belongs to the record above; records are frozen, so the
+            # last one is replaced by a copy with the line added.
             last = records[-1]
-            last.continuation = last.continuation + ((line_no, text),)
+            records[-1] = replace(last, continuation=last.continuation + ((line_no, text),))
 
     return records

@@ -12,7 +12,6 @@ This module must stay pure (no I/O, no printing, no import of llm/anthropic): it
 reused by another project. Printing the redaction list (`--show-redacted`) belongs in cli.py.
 """
 
-import copy
 import ipaddress
 import re
 from dataclasses import dataclass, replace
@@ -285,10 +284,13 @@ def redact_records(kept: list[KeptRecord]) -> RedactResult:
     records = []
     for kept_record in kept:
         original = kept_record.record
-        record = copy.copy(original)  # a new object: the caller's record is not touched
-        record.message = redactor.redact(original.message, original.line_no)
-        record.continuation = tuple(
-            (line_no, redactor.redact(text, line_no)) for line_no, text in original.continuation
+        # replace(): a new record with the redacted text; the caller's record is not touched.
+        record = replace(
+            original,
+            message=redactor.redact(original.message, original.line_no),
+            continuation=tuple(
+                (line_no, redactor.redact(text, line_no)) for line_no, text in original.continuation
+            ),
         )
         # replace(): a new KeptRecord; repeat_count, last_line_no and rules stay as they are.
         records.append(replace(kept_record, record=record))

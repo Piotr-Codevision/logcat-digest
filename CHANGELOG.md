@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org/). Before 1.0, options, output and
 the Python modules may change between minor versions.
 
+## Unreleased
+
+- Two more test logs in `tests/fixtures/`: an app crash and an ANR.
+- `parser.LogRecord` is a frozen dataclass: records can no longer be changed after parsing,
+  later stages make new ones with `dataclasses.replace()`. Records with the same values now
+  compare equal.
+
 ## 0.1.0 (2026-12-31)
 
 The first tagged release: the whole pipeline works and is tested, from a logcat file or stdin

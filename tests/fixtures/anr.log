@@ -1,0 +1,51 @@
+12-04 15:49:59.724   680  2659 I ActivityManager: Done dumping
+12-04 15:49:59.732  1814  2493 I SP.AiAi : Registering text-classifier-langid.1941001461, url: https://gstatic.com/matchmaker/tclib_models/langid/v1/superpacks_manifest.zip, constraints: *:*:*:*, flags: *, requested: 1941001461, current: -1
+12-04 15:49:59.755  1468  1972 I GservicesProvider: Gservices pushing to system: true; secure/global: true
+12-04 15:49:59.759  1351  1518 I SatelliteAppTracker: onPackageModified : com.google.android.googlequicksearchbox
+12-04 15:49:59.760  1351  1518 I SatelliteAppTracker: onPackageModified : com.google.android.as.oss
+12-04 15:49:59.764  1814  2493 I SP.AiAi : Scheduling job with delay of 0s for {W:C:I:l, bg}, 2 candidates
+12-04 15:49:59.765   680  2333 W ApplicationInfo: Large ApplicationInfo parcel: size=17564 package=com.google.android.googlequicksearchbox sharedLibs=3 resDirs=1 overlayPaths=1
+12-04 15:49:59.766   680  2333 W PackageInfo: Large parcel: size=72336 pkg=com.google.android.googlequicksearchbox uid=10163 serv=54512(106) prevAllowSquashing=false
+12-04 15:49:59.770  1351  1518 D SatelliteAppTracker: packageName: com.google.android.googlequicksearchbox, value: null
+12-04 15:49:59.772   680  2659 E ActivityManager: ANR in com.android.vending
+12-04 15:49:59.772   680  2659 E ActivityManager: PID: 2233
+12-04 15:49:59.772   680  2659 E ActivityManager: Reason: Broadcast of Intent { act=android.intent.action.SIM_STATE_CHANGED flg=0x15000010 xflg=0x4 cmp=com.android.vending/com.google.android.finsky.simhandler.SimStateReceiver (has extras) }
+12-04 15:49:59.772   680  2659 E ActivityManager: ErrorId: 836d8ffe-5634-47ce-8fbf-99786efe765d
+12-04 15:49:59.772   680  2659 E ActivityManager: Frozen: false
+12-04 15:49:59.772   680  2659 E ActivityManager: Load: 0.0 / 0.0 / 0.0
+12-04 15:49:59.772   680  2659 E ActivityManager: ----- Output from /proc/pressure/memory -----
+12-04 15:49:59.772   680  2659 E ActivityManager: some avg10=0.07 avg60=0.10 avg300=0.04 total=462418
+12-04 15:49:59.772   680  2659 E ActivityManager: full avg10=0.05 avg60=0.02 avg300=0.00 total=185535
+12-04 15:49:59.772   680  2659 E ActivityManager: ----- End output from /proc/pressure/memory -----
+12-04 15:49:59.772   680  2659 E ActivityManager: ----- Output from /proc/pressure/cpu -----
+12-04 15:49:59.772   680  2659 E ActivityManager: some avg10=64.15 avg60=64.49 avg300=29.49 total=118304381
+12-04 15:49:59.772   680  2659 E ActivityManager: full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+12-04 15:49:59.772   680  2659 E ActivityManager: ----- End output from /proc/pressure/cpu -----
+12-04 15:49:59.772   680  2659 E ActivityManager: ----- Output from /proc/pressure/io -----
+12-04 15:49:59.772   680  2659 E ActivityManager: some avg10=10.63 avg60=10.16 avg300=4.35 total=16872140
+12-04 15:49:59.772   680  2659 E ActivityManager: full avg10=0.30 avg60=1.25 avg300=0.81 total=4262401
+12-04 15:49:59.772   680  2659 E ActivityManager: ----- End output from /proc/pressure/io -----
+12-04 15:49:59.772   680  2659 E ActivityManager: 
+12-04 15:49:59.772   680  2659 E ActivityManager: CPU usage from 31057ms to -818ms ago (2026-12-04 15:49:27.680 to 2026-12-04 15:49:59.555):
+12-04 15:49:59.772   680  2659 E ActivityManager:   85% 532/surfaceflinger: 0.5% user + 84% kernel / faults: 851 minor
+12-04 15:49:59.772   680  2659 E ActivityManager:   77% 680/system_server: 15% user + 61% kernel / faults: 65205 minor 617 major
+12-04 15:49:59.772   680  2659 E ActivityManager:   54% 1438/com.google.android.apps.nexuslauncher: 3.4% user + 50% kernel / faults: 31075 minor 38 major
+12-04 15:49:59.772   680  2659 E ActivityManager:   14% 1177/com.android.systemui: 4.2% user + 10% kernel / faults: 14734 minor 8 major
+12-04 15:49:59.772   680  2659 E ActivityManager:   13% 499/android.hardware.graphics.composer3-service.ranchu: 0% user + 13% kernel / faults: 7 minor
+12-04 15:49:59.772   680  2659 E ActivityManager:   13% 1468/com.google.android.gms.persistent: 3.7% user + 9.7% kernel / faults: 12388 minor 15 major
+12-04 15:49:59.772   680  2659 E ActivityManager:   8.5% 1351/com.android.phone: 1.6% user + 6.8% kernel / faults: 6730 minor 5 major
+12-04 15:49:59.772   680  2659 E ActivityManager:   3.5% 1/init: 0.1% user + 3.3% kernel / faults: 1459 minor
+12-04 15:49:59.772   680  2659 E ActivityManager:   3.5% 490/android.hardware.sensors-service.multihal: 0% user + 3.4% kernel / faults: 3 minor
+12-04 15:49:59.772   680  2659 E ActivityManager:   2.7% 1281/com.android.networkstack.process: 0.6% user + 2.1% kernel / faults: 3109 minor 11 major
+12-04 15:49:59.772   680  2659 E ActivityManager: 96% TOTAL: 12% user + 81% kernel + 0.7% iowait + 1.4% softirq
+12-04 15:49:59.772   680  2659 E ActivityManager: CPU usage from 192638ms to 192638ms ago (1970-01-01 01:00:00.000 to 1970-01-01 01:00:00.000) with 0% awake:
+12-04 15:49:59.772   680  2659 E ActivityManager: 0% TOTAL: 0% user + 0% kernel
+12-04 15:49:59.778  1468  1478 W NullBinder: Failed to read the buffer size file. Using default NullBinder reply size. java.io.FileNotFoundException: /data/user_de/0/com.google.android.gms/files/binder_buffer_size.txt: open failed: ENOENT (No such file or directory)
+12-04 15:49:59.786  1351  1518 D SatelliteAppTracker: packageName: com.google.android.as.oss, value: null
+12-04 15:49:59.794  1351  1351 E TelephonyProvider: internal sim-specific settings backup data file does not exist. Aborting restore
+12-04 15:49:59.796  2335  2428 W MendelPackageState: Shared storage file not found for assistant_auto_tng_libraries_device#com.google.android.googlequicksearchbox
+12-04 15:49:59.805  1351  1351 D MultiSimSettingController: notifySubscriptionInfoChanged
+12-04 15:49:59.806  1468  1478 I NullBinder: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl, calling uid: 1000, calling pid: 0
+12-04 15:49:59.806  1468  1478 W libbinder.Binder: Large reply transaction of 1056768 bytes, interface descriptor , function: UNKNOWN_FUNCTION_NAME, code: 1, flags: 17
+12-04 15:49:59.811  1667  2172 I Phlogger: Phlogger.logInternal():44 Shared storage file not found for com.google.android.libraries.consentverifier#com.google.android.inputmethod.latin
+12-04 15:49:59.811  1667  2172 I Phlogger: Phlogger.logInternal():44 Unable to retrieve flag snapshot for com.google.android.libraries.consentverifier#com.google.android.inputmethod.latin, using defaults.
